@@ -19,9 +19,10 @@
 
 ---
 
-## Current State: v0.52.8
+## Current State: v0.52.9
 
 ✅ **Production-ready** with GPU-accelerated rendering:
+- **Tile coverage filler winding fix** (#571) — NonZero fills through the tile coverage fillers no longer join separate contours; rotated or sheared anti-aliased text on the CPU path renders correctly
 - **wgpu v0.35.6 / ADR-070 adaptation** — the GPU path runs on the current wgpu stack (wgpu v0.35.6, naga v0.22.7, gputypes v0.9.2, gpucontext v0.32.1); about 17.7K lines of legacy wrappers around the removed `wgpu/core` are gone
 - **Bounded curve subdivision** (#541) — the analytic rasterizer can no longer stack-overflow on large float32 coordinates
 - **Draws never vanish without a device** (#534) — path draws report the CPU fallback instead of being silently dropped
@@ -117,7 +118,10 @@
 
 ## Current Release
 
-### v0.52.8 — Current
+### v0.52.9 — Current
+- [x] **Tile coverage filler winding fix** (#571) — the winding now describes each segment's original direction; NonZero no longer fills the space between contours, and rotated or sheared AA text on the CPU path renders correctly
+
+### v0.52.8 ✅ Released
 - [x] **wgpu v0.35.6 / ADR-070 adaptation** — `wgpu/core` dependency removed, ~17.7K lines of dead wrappers deleted, GPU tests on the `wgputest` seam
 - [x] **Bounded curve subdivision** (#541, @timzifer) — depth-limited native subdivision, no stack overflow at large coordinates
 - [x] **No silent draw loss without a device** (#534, @timzifer) — queueing entry points check device readiness first
