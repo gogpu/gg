@@ -2,7 +2,7 @@ module cjk_text
 
 go 1.25.5
 
-require github.com/gogpu/gg v0.52.8
+require github.com/gogpu/gg v0.52.9
 
 require (
 	github.com/gogpu/gpucontext v0.32.1 // indirect
