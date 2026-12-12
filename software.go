@@ -2,6 +2,7 @@ package gg
 
 import (
 	"math"
+	"slices"
 	"unsafe"
 
 	"github.com/gogpu/gg/internal/raster"
@@ -1253,10 +1254,10 @@ func (r *SoftwareRenderer) strokeHairline(pixmap *Pixmap, p *Path, paint *Paint,
 	// Snap line segments to pixel centers for maximum coverage.
 	// A horizontal line at y=50.3 straddles rows 50 and 51 after 1px expansion.
 	// Snapping to y=50.5 aligns the stroke to exactly one pixel row.
-	snappedPath := r.snapHairlineToPixelCenter(p)
+	coords := snapHairlineCoords(p)
 
 	// Stroke expand with width=1.0 (the minimum visible stroke).
-	strokeVerbs := convertVerbsToStroke(snappedPath.Verbs())
+	strokeVerbs := convertVerbsToStroke(p.Verbs())
 	strokeStyle := stroke.Stroke{
 		Width:      1.0,
 		Cap:        convertLineCap(hairlinePaint.EffectiveLineCap()),
@@ -1272,7 +1273,7 @@ func (r *SoftwareRenderer) strokeHairline(pixmap *Pixmap, p *Path, paint *Paint,
 		strokeTol = 0.1 / float64(r.deviceScale)
 	}
 	expander.SetTolerance(strokeTol)
-	outVerbs, outCoords := expander.Expand(strokeVerbs, snappedPath.Coords())
+	outVerbs, outCoords := expander.Expand(strokeVerbs, coords)
 
 	if r.scratchStrokePath == nil {
 		r.scratchStrokePath = NewPath()
@@ -1286,73 +1287,51 @@ func (r *SoftwareRenderer) strokeHairline(pixmap *Pixmap, p *Path, paint *Paint,
 	return err
 }
 
-// snapHairlineToPixelCenter snaps axis-aligned line segments to pixel centers.
-// For a horizontal line, the Y coordinate is snapped to floor(y) + 0.5.
-// For a vertical line, the X coordinate is snapped to floor(x) + 0.5.
-// Diagonal lines and curves are left unchanged.
-//
-// This ensures a 1px stroke expansion covers exactly one pixel row/column
-// instead of straddling two, maximizing peak coverage from ~75% to ~100%.
-func (r *SoftwareRenderer) snapHairlineToPixelCenter(p *Path) *Path {
-	verbs := p.Verbs()
-	coords := p.Coords()
-	out := NewPath()
-
+// snapHairlineCoords moves axis-aligned edges to pixel centers. Adjust
+// shared vertices in a copy of the coordinates so joins stay connected
+// and Close always returns to the original subpath's first vertex.
+func snapHairlineCoords(p *Path) []float64 {
+	src := p.Coords()
+	dst := slices.Clone(src)
+	start, prev := -1, -1
 	ci := 0
-	var prevX, prevY float64
-	for _, v := range verbs {
+	for _, v := range p.Verbs() {
 		switch v {
 		case MoveTo:
-			prevX, prevY = coords[ci], coords[ci+1]
-			out.MoveTo(prevX, prevY)
-			ci += 2
+			start = ci
 		case LineTo:
-			x, y := coords[ci], coords[ci+1]
-
-			switch {
-			case math.Abs(y-prevY) < 0.01:
-				// Horizontal line: snap Y to pixel center.
-				snappedY := math.Floor(prevY) + 0.5
-				snapHairlineSegment(out, prevX, snappedY, x, snappedY)
-				prevX, prevY = x, snappedY
-			case math.Abs(x-prevX) < 0.01:
-				// Vertical line: snap X to pixel center.
-				snappedX := math.Floor(prevX) + 0.5
-				snapHairlineSegment(out, snappedX, prevY, snappedX, y)
-				prevX, prevY = snappedX, y
-			default:
-				// Diagonal: no snapping.
-				out.LineTo(x, y)
-				prevX, prevY = x, y
-			}
-			ci += 2
-		case QuadTo:
-			out.QuadraticTo(coords[ci], coords[ci+1], coords[ci+2], coords[ci+3])
-			prevX, prevY = coords[ci+2], coords[ci+3]
-			ci += 4
-		case CubicTo:
-			out.CubicTo(coords[ci], coords[ci+1], coords[ci+2], coords[ci+3], coords[ci+4], coords[ci+5])
-			prevX, prevY = coords[ci+4], coords[ci+5]
-			ci += 6
+			snapHairlineSegment(src, dst, prev, ci)
 		case Close:
-			out.Close()
+			snapHairlineSegment(src, dst, prev, start)
+			prev = start
+			continue
 		}
+		// The last coordinate pair is the endpoint, including for curves.
+		ci += verbCoordCount(v)
+		prev = ci - 2
 	}
-	return out
+	return dst
 }
 
-// snapHairlineSegment adds a line segment to the output path, resetting the
-// current point to the snapped start if needed. This handles the case where
-// the MoveTo was at a non-snapped position and the LineTo needs snapping.
-func snapHairlineSegment(out *Path, x0, y0, x1, y1 float64) {
-	// Check if we need to adjust the start point.
-	cp := out.CurrentPoint()
-	if cp.X != x0 || cp.Y != y0 {
-		// The current point doesn't match our snapped start.
-		// Replace it with a new MoveTo at the snapped position.
-		out.MoveTo(x0, y0)
+func snapHairlineSegment(src, dst []float64, from, to int) {
+	if from < 0 || to < 0 {
+		return
 	}
-	out.LineTo(x1, y1)
+	// Test the original coordinates so snapping one edge cannot change
+	// the orientation test for its neighbor.
+	horizontal := math.Abs(src[from+1]-src[to+1]) < 0.01
+	vertical := math.Abs(src[from]-src[to]) < 0.01
+	switch {
+	case horizontal && vertical:
+		// A contour may already end at its start before Close.
+		return
+	case horizontal:
+		y := math.Floor(src[from+1]) + 0.5
+		dst[from+1], dst[to+1] = y, y
+	case vertical:
+		x := math.Floor(src[from]) + 0.5
+		dst[from], dst[to] = x, x
+	}
 }
 
 // strokeHairlineSDF renders a thin circle/ellipse stroke using SDF coverage.
