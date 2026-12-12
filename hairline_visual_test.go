@@ -1,6 +1,7 @@
 package gg
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -208,4 +209,50 @@ func peakDarkness(dc *Context, x0, y0, x1, y1 int) int {
 		}
 	}
 	return peak
+}
+
+// A snapped edge partway around the polygon must not change where Close
+// draws the final edge (issue #576).
+func TestHairlineScaledPolygonClosure(t *testing.T) {
+	dc := NewContext(270, 270)
+	defer func() { _ = dc.Close() }()
+
+	dc.ClearWithColor(White)
+	dc.SetRGB(0, 0, 0)
+	dc.Scale(0.9, 0.9)
+	dc.DrawRegularPolygon(10, 150, 150, 100, 0)
+	dc.SetLineWidth(1)
+	if err := dc.Stroke(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The closing edge crosses the top of the decagon at (135, 49.4).
+	if peakDarkness(dc, 133, 48, 137, 51) == 0 {
+		t.Error("missing top edge of the polygon")
+	}
+	if peakDarkness(dc, 60, 110, 210, 160) != 0 {
+		t.Error("unexpected stroke across the interior of the polygon")
+	}
+}
+
+func TestSnapHairlineCoordsSubpaths(t *testing.T) {
+	p := NewPath()
+	p.MoveTo(1, 2)
+	p.QuadraticTo(3, 4, 5, 6)
+	p.LineTo(9, 6)
+	p.Close()
+	p.Rectangle(10, 20, 4, 8)
+	original := slices.Clone(p.Coords())
+
+	got := snapHairlineCoords(p)
+	want := []float64{
+		1, 2, 3, 4, 5, 6.5, 9, 6.5,
+		10.5, 20.5, 14.5, 20.5, 14.5, 28.5, 10.5, 28.5,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("snapped coordinates = %v, want %v", got, want)
+	}
+	if !slices.Equal(p.Coords(), original) {
+		t.Error("snapping modified the input path")
+	}
 }
