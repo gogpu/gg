@@ -55,6 +55,15 @@ type StencilRenderer struct {
 	// be recreated to avoid SetBindGroup(1) crashes on AMD/NVIDIA.
 	coverPipeLayoutHasClip bool
 
+	// fallbackClipLayout is the built-in @group(1) clip layout used when no
+	// session layout was attached before createPipelines (direct renderer use,
+	// e.g. the render/readback path). The cover shader always declares the clip
+	// uniform, so a pipeline layout without @group(1) is invalid — naga v0.22+
+	// rejects the mismatch at MSL compile on Metal.
+	fallbackClipLayout *wgpu.BindGroupLayout
+	fallbackClipBuf    *wgpu.Buffer
+	fallbackClipBG     *wgpu.BindGroup
+
 	// Render pipelines.
 	// nonZeroStencilPipeline implements the non-zero winding fill rule:
 	// front faces increment stencil, back faces decrement.
@@ -93,6 +102,73 @@ func NewStencilRenderer(device *wgpu.Device, queue *wgpu.Queue, sampleCount uint
 // session and must not be destroyed by the renderer.
 func (sr *StencilRenderer) SetClipBindLayout(layout *wgpu.BindGroupLayout) {
 	sr.clipBindLayout = layout
+}
+
+// coverClipLayout returns the @group(1) layout the cover pipelines must use:
+// the session-attached layout when present, otherwise the built-in no-clip
+// fallback, created on demand.
+func (sr *StencilRenderer) coverClipLayout() (*wgpu.BindGroupLayout, error) {
+	if sr.clipBindLayout != nil {
+		return sr.clipBindLayout, nil
+	}
+	if err := sr.ensureFallbackClipGroup(); err != nil {
+		return nil, fmt.Errorf("create fallback clip group: %w", err)
+	}
+	return sr.fallbackClipLayout, nil
+}
+
+// ensureFallbackClipGroup creates the built-in @group(1) clip layout with its
+// no-clip uniform and bind group. It is used when no session layout was
+// attached before createPipelines: the cover shader always declares the clip
+// uniform, so every cover pipeline needs the group in its layout, and every
+// cover draw needs a bind group bound at index 1.
+func (sr *StencilRenderer) ensureFallbackClipGroup() error {
+	if sr.fallbackClipBG != nil {
+		return nil
+	}
+	layout, err := sr.device.CreateBindGroupLayout(&wgpu.BindGroupLayoutDescriptor{
+		Label: "stencil_cover_clip_fallback_layout",
+		Entries: []gputypes.BindGroupLayoutEntry{
+			{
+				Binding:    0,
+				Visibility: gputypes.ShaderStageFragment,
+				Buffer:     &gputypes.BufferBindingLayout{Type: gputypes.BufferBindingTypeUniform, MinBindingSize: clipParamsSize},
+			},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	buf, err := sr.device.CreateBuffer(&wgpu.BufferDescriptor{
+		Label: "stencil_cover_clip_fallback_uniform",
+		Size:  clipParamsSize,
+		Usage: gputypes.BufferUsageUniform | gputypes.BufferUsageCopyDst,
+	})
+	if err != nil {
+		layout.Release()
+		return err
+	}
+	if err := sr.queue.WriteBuffer(buf, 0, NoClipParams().Bytes()); err != nil {
+		buf.Release()
+		layout.Release()
+		return err
+	}
+	bg, err := sr.device.CreateBindGroup(&wgpu.BindGroupDescriptor{
+		Label:  "stencil_cover_clip_fallback_bind",
+		Layout: layout,
+		Entries: []wgpu.BindGroupEntry{
+			{Binding: 0, Buffer: buf, Offset: 0, Size: clipParamsSize},
+		},
+	})
+	if err != nil {
+		buf.Release()
+		layout.Release()
+		return err
+	}
+	sr.fallbackClipLayout = layout
+	sr.fallbackClipBuf = buf
+	sr.fallbackClipBG = bg
+	return nil
 }
 
 // EnsureTextures creates or recreates the MSAA color, stencil, and resolve textures
@@ -244,7 +320,13 @@ func (sr *StencilRenderer) RenderPath(target gg.GPURenderTarget, path *gg.Path, 
 	}
 
 	// Create GPU buffers and bind groups for the render pass.
-	bufs, err := sr.createRenderBuffers(w, h, fanVerts, tess.CoverQuad(), color)
+	// RenderPath accepts straight alpha; the buffer builder shares the
+	// premultiplied color contract used by queued StencilPathCommands.
+	premul := [4]float32{
+		float32(color.R * color.A), float32(color.G * color.A),
+		float32(color.B * color.A), float32(color.A),
+	}
+	bufs, err := sr.createRenderBuffers(w, h, fanVerts, tess.CoverQuad(), premul)
 	if err != nil {
 		return err
 	}
@@ -268,9 +350,9 @@ func (sr *StencilRenderer) ensureReady(w, h uint32) error {
 }
 
 // createRenderBuffers creates vertex buffers, uniform buffers, and bind groups
-// for a stencil-then-cover render pass.
+// for a stencil-then-cover render pass. color is already premultiplied.
 func (sr *StencilRenderer) createRenderBuffers(
-	w, h uint32, fanVerts []float32, coverQuad [12]float32, color gg.RGBA,
+	w, h uint32, fanVerts []float32, coverQuad [12]float32, color [4]float32,
 ) (*stencilCoverBuffers, error) {
 	b := &stencilCoverBuffers{
 		fanVertexCount: uint32(len(fanVerts) / 2), //nolint:gosec // len/2 fits uint32
@@ -382,30 +464,26 @@ func (sr *StencilRenderer) encodeAndReadback(
 	rp.SetPipeline(stencilPipeline)
 	rp.SetBindGroup(0, bufs.stencilBindGroup, nil)
 	rp.SetVertexBuffer(0, bufs.fanVertBuf, 0)
-	rp.Draw(bufs.fanVertexCount, 1, 0, 0)
+	rp.Draw(gputypes.DrawArgs{VertexCount: bufs.fanVertexCount, InstanceCount: 1, FirstVertex: 0, FirstInstance: 0})
 
 	rp.SetPipeline(sr.nonZeroCoverPipeline)
 	rp.SetBindGroup(0, bufs.coverBindGroup, nil)
+	// Direct renderer use has no session clip group; bind the built-in
+	// no-clip group so the cover shader's @group(1) binding is satisfied.
+	if sr.clipBindLayout == nil && sr.fallbackClipBG != nil {
+		rp.SetBindGroup(1, sr.fallbackClipBG, nil)
+	}
 	rp.SetVertexBuffer(0, bufs.coverVertBuf, 0)
 	rp.SetStencilReference(0)
-	rp.Draw(6, 1, 0, 0)
+	rp.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: 1, FirstVertex: 0, FirstInstance: 0})
 
 	_ = rp.End()
 
-	// VK-LAYOUT-001: After MSAA resolve the texture is in
-	// COLOR_ATTACHMENT_OPTIMAL layout. CopyTextureToBuffer requires
-	// TRANSFER_SRC_OPTIMAL. Insert an explicit barrier to transition.
-	// This is a no-op on Metal, GLES, software, and noop backends.
-	encoder.TransitionTextures([]wgpu.TextureBarrier{{
-		Texture: sr.textures.resolveTex,
-		Usage: wgpu.TextureUsageTransition{
-			OldUsage: gputypes.TextureUsageRenderAttachment,
-			NewUsage: gputypes.TextureUsageCopySrc,
-		},
-	}})
+	// No manual barrier before the copy: wgpu's tracker transitions the resolve texture (wgpu ≥ v0.34.6).
 
 	// Copy resolve texture to staging buffer for CPU readback.
-	pixelBufSize := uint64(w) * uint64(h) * 4
+	rowPitch := readbackRowPitch(w)
+	pixelBufSize := uint64(rowPitch) * uint64(h)
 	stagingBuf, err := sr.device.CreateBuffer(&wgpu.BufferDescriptor{
 		Label: "stencil_staging", Size: pixelBufSize,
 		Usage: gputypes.BufferUsageMapRead | gputypes.BufferUsageCopyDst,
@@ -417,7 +495,7 @@ func (sr *StencilRenderer) encodeAndReadback(
 	defer stagingBuf.Release()
 
 	encoder.CopyTextureToBuffer(sr.textures.resolveTex, stagingBuf, []wgpu.BufferTextureCopy{{
-		BufferLayout: wgpu.ImageDataLayout{Offset: 0, BytesPerRow: w * 4, RowsPerImage: h},
+		BufferLayout: wgpu.ImageDataLayout{Offset: 0, BytesPerRow: rowPitch, RowsPerImage: h},
 		TextureBase:  wgpu.ImageCopyTexture{Texture: sr.textures.resolveTex, MipLevel: 0},
 		Size:         wgpu.Extent3D{Width: w, Height: h, DepthOrArrayLayers: 1},
 	}})
@@ -428,14 +506,14 @@ func (sr *StencilRenderer) encodeAndReadback(
 	}
 	// cmdBuf freed after fence wait
 
-	return sr.submitAndReadback(cmdBuf, stagingBuf, pixelBufSize, target)
+	return sr.submitAndReadback(cmdBuf, stagingBuf, pixelBufSize, w, h, rowPitch, target)
 }
 
 // submitAndReadback submits the command buffer, waits for GPU completion,
 // reads back pixel data, and converts BGRA to RGBA into the target buffer.
 func (sr *StencilRenderer) submitAndReadback(
 	cmdBuf *wgpu.CommandBuffer, stagingBuf *wgpu.Buffer,
-	pixelBufSize uint64, target gg.GPURenderTarget,
+	pixelBufSize uint64, w, h, rowPitch uint32, target gg.GPURenderTarget,
 ) error {
 	if _, err := sr.queue.Submit(cmdBuf); err != nil {
 		return fmt.Errorf("submit: %w", err)
@@ -457,7 +535,7 @@ func (sr *StencilRenderer) submitAndReadback(
 		slogger().Warn("unmap failed", "err", err)
 	}
 
-	compositeBGRAOverRGBA(readback, target.Data, target.Width*target.Height)
+	compositeBGRAOverRGBA(unpadRows(readback, w, h, rowPitch), target.Data, target.Width*target.Height)
 	return nil
 }
 
@@ -502,17 +580,21 @@ func (sr *StencilRenderer) RecordPath(rp *wgpu.RenderPassEncoder, bufs *stencilC
 	rp.SetPipeline(stencilPipeline)
 	rp.SetBindGroup(0, bufs.stencilBindGroup, nil)
 	rp.SetVertexBuffer(0, bufs.fanVertBuf, 0)
-	rp.Draw(bufs.fanVertexCount, 1, 0, 0)
+	rp.Draw(gputypes.DrawArgs{VertexCount: bufs.fanVertexCount, InstanceCount: 1, FirstVertex: 0, FirstInstance: 0})
 
 	// Pass 2: Cover (clip applied here — writes color output).
 	rp.SetPipeline(coverPipeline)
 	rp.SetBindGroup(0, bufs.coverBindGroup, nil)
 	if clipBG != nil {
 		rp.SetBindGroup(1, clipBG, nil)
+	} else if sr.clipBindLayout == nil && sr.fallbackClipBG != nil {
+		// No session layout was attached: the pipelines use the built-in
+		// no-clip @group(1) group, and the binding must be satisfied.
+		rp.SetBindGroup(1, sr.fallbackClipBG, nil)
 	}
 	rp.SetVertexBuffer(0, bufs.coverVertBuf, 0)
 	rp.SetStencilReference(0)
-	rp.Draw(6, 1, 0, 0)
+	rp.Draw(gputypes.DrawArgs{VertexCount: 6, InstanceCount: 1, FirstVertex: 0, FirstInstance: 0})
 }
 
 // makeStencilFillUniform creates the 16-byte uniform buffer for the stencil fill pass.
@@ -527,21 +609,17 @@ func makeStencilFillUniform(w, h uint32) []byte {
 
 // makeCoverUniform creates the 32-byte uniform buffer for the cover pass.
 // Layout: viewport (vec2<f32>) + padding (vec2<f32>) + color (vec4<f32>, premultiplied alpha).
-func makeCoverUniform(w, h uint32, color gg.RGBA) []byte {
+func makeCoverUniform(w, h uint32, color [4]float32) []byte {
 	buf := make([]byte, coverUniformSize)
 	binary.LittleEndian.PutUint32(buf[0:4], math.Float32bits(float32(w)))
 	binary.LittleEndian.PutUint32(buf[4:8], math.Float32bits(float32(h)))
 	// padding bytes 8..15 are zero
 
-	// Premultiply alpha for GPU blending.
-	premulR := float32(color.R * color.A)
-	premulG := float32(color.G * color.A)
-	premulB := float32(color.B * color.A)
-	premulA := float32(color.A)
-	binary.LittleEndian.PutUint32(buf[16:20], math.Float32bits(premulR))
-	binary.LittleEndian.PutUint32(buf[20:24], math.Float32bits(premulG))
-	binary.LittleEndian.PutUint32(buf[24:28], math.Float32bits(premulB))
-	binary.LittleEndian.PutUint32(buf[28:32], math.Float32bits(premulA))
+	// The command already carries premultiplied RGB. Applying alpha here
+	// again would darken every translucent stencil fill and stroke.
+	for i, channel := range color {
+		binary.LittleEndian.PutUint32(buf[16+i*4:20+i*4], math.Float32bits(channel))
+	}
 	return buf
 }
 

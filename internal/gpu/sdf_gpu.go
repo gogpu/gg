@@ -11,7 +11,7 @@ import (
 	"github.com/gogpu/gpucontext"
 )
 
-// SDFAccelerator provides GPU-accelerated rendering using wgpu/hal render
+// SDFAccelerator provides GPU-accelerated rendering using wgpu render
 // pipelines. It implements the gg.GPUAccelerator interface.
 //
 // Internally, SDFAccelerator holds a GPUShared (shared device, pipelines,
@@ -201,6 +201,12 @@ func (a *SDFAccelerator) Close() {
 // SetLogger sets the logger for the GPU accelerator.
 func (a *SDFAccelerator) SetLogger(l *slog.Logger) {
 	a.shared.SetLogger(l)
+}
+
+// SetMaxSampleCount caps the MSAA sample count (gg.SampleCountAware): see
+// GPUShared.SetMaxSampleCount. A negative n is taken as 0, no cap.
+func (a *SDFAccelerator) SetMaxSampleCount(n int) {
+	a.shared.SetMaxSampleCount(uint32(min(max(n, 0), 64))) // #nosec G115 -- clamped to 0..64
 }
 
 // SetDeviceProvider switches the accelerator to use a shared GPU device.

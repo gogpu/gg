@@ -215,19 +215,23 @@ func (p *GlyphMaskPipeline) ensureSharedResources() error {
 	// Create sampler for R8 atlas textures.
 	// Nearest filtering: glyph masks are CPU-rasterized at exact device pixel size
 	// with subpixel hinting. Linear filtering would blur the already-hinted bitmaps.
-	sampler, err := p.device.CreateSampler(&wgpu.SamplerDescriptor{
-		Label:        "glyph_mask_sampler",
-		AddressModeU: gputypes.AddressModeClampToEdge,
-		AddressModeV: gputypes.AddressModeClampToEdge,
-		AddressModeW: gputypes.AddressModeClampToEdge,
-		MagFilter:    gputypes.FilterModeNearest,
-		MinFilter:    gputypes.FilterModeNearest,
-		MipmapFilter: gputypes.FilterModeNearest,
-	})
-	if err != nil {
-		return fmt.Errorf("create glyph_mask sampler: %w", err)
+	// The sampler does not depend on the clip layout: a recreate after the clip
+	// layout arrives keeps it instead of leaking it (P2-GPU-039).
+	if p.sampler == nil {
+		sampler, err := p.device.CreateSampler(&wgpu.SamplerDescriptor{
+			Label:        "glyph_mask_sampler",
+			AddressModeU: gputypes.AddressModeClampToEdge,
+			AddressModeV: gputypes.AddressModeClampToEdge,
+			AddressModeW: gputypes.AddressModeClampToEdge,
+			MagFilter:    gputypes.FilterModeNearest,
+			MinFilter:    gputypes.FilterModeNearest,
+			MipmapFilter: gputypes.FilterModeNearest,
+		})
+		if err != nil {
+			return fmt.Errorf("create glyph_mask sampler: %w", err)
+		}
+		p.sampler = sampler
 	}
-	p.sampler = sampler
 
 	return nil
 }
@@ -377,7 +381,7 @@ func (p *GlyphMaskPipeline) RecordDraws(rp *wgpu.RenderPassEncoder, resources *g
 			continue
 		}
 		rp.SetBindGroup(0, dc.bindGroup, nil)
-		rp.DrawIndexed(dc.indexCount, 1, dc.indexOffset, 0, 0)
+		rp.DrawIndexed(gputypes.DrawIndexedArgs{IndexCount: dc.indexCount, InstanceCount: 1, FirstIndex: dc.indexOffset, BaseVertex: 0, FirstInstance: 0})
 	}
 }
 
