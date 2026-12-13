@@ -1,4 +1,4 @@
-//go:build !rust && !(js && wasm)
+//go:build !nogpu && !rust && !(js && wasm)
 
 package gpu
 
@@ -37,7 +37,14 @@ func offscreenTarget(w, h uint32) gg.GPURenderTarget {
 // Flush uses and the one whose submissions must be completion-drained.
 func surfacePathOnce(t *testing.T, s *GPURenderSession, view *wgpu.TextureView) {
 	t.Helper()
-	if err := s.ensureTexturesForView(view, 128, 128); err != nil {
+	surfacePathOnceDims(t, s, view, 128, 128)
+}
+
+// surfacePathOnceDims is surfacePathOnce with an explicit target size, so a
+// test can flush at a resized target within the same frame.
+func surfacePathOnceDims(t *testing.T, s *GPURenderSession, view *wgpu.TextureView, w, h uint32) {
+	t.Helper()
+	if err := s.ensureTexturesForView(view, w, h); err != nil {
 		t.Fatalf("ensure textures: %v", err)
 	}
 	if err := s.ensureClipBindLayout(); err != nil {
@@ -51,11 +58,11 @@ func surfacePathOnce(t *testing.T, s *GPURenderSession, view *wgpu.TextureView) 
 		Color:    [4]float32{1, 0, 0, 1},
 		FillRule: gg.FillRuleNonZero,
 	}}
-	stencilRes, err := s.buildStencilResourcesBatch(stencilPaths, 128, 128)
+	stencilRes, err := s.buildStencilResourcesBatch(stencilPaths, w, h)
 	if err != nil {
 		t.Fatalf("buildStencilResourcesBatch: %v", err)
 	}
-	if err := s.encodeSubmitSurface(view, 128, 128, nil, nil, nil, stencilRes, stencilPaths, nil, nil); err != nil {
+	if err := s.encodeSubmitSurface(view, w, h, nil, nil, nil, stencilRes, stencilPaths, nil, nil); err != nil {
 		t.Fatalf("encodeSubmitSurface: %v", err)
 	}
 }
@@ -89,20 +96,16 @@ func TestDrainCompletedAllClearsBackingReferences(t *testing.T) {
 	if len(s.prevCmdBufs) == 0 {
 		t.Fatal("no tracked submissions after surface flush")
 	}
-	for _, cb := range s.prevCmdBufs {
-		if cb == nil {
+	for _, e := range s.prevCmdBufs {
+		if e.cb == nil {
 			t.Fatal("nil command buffer tracked")
 		}
 	}
 	s.drainCompletedAll()
-	if len(s.prevCmdBufs) != 0 || len(s.prevCmdSubIdx) != 0 {
+	if len(s.prevCmdBufs) != 0 {
 		t.Fatal("drainCompletedAll left entries")
 	}
-	for _, cb := range s.prevCmdBufs {
-		if cb != nil {
-			t.Fatal("hidden non-nil command buffer pointer behind len 0")
-		}
-	}
+	assertNoStaleBacking(t, s)
 }
 
 // TestDrainCompletedFreesOnlyCompletedSubmissions submits several command
@@ -136,24 +139,20 @@ func TestDrainCompletedFreesOnlyCompletedSubmissions(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		surfacePathOnce(t, s, view)
 	}
-	if len(s.prevCmdBufs) != 3 || len(s.prevCmdSubIdx) != 3 {
-		t.Fatalf("expected 3 tracked submissions, got %d/%d", len(s.prevCmdBufs), len(s.prevCmdSubIdx))
+	if len(s.prevCmdBufs) != 3 {
+		t.Fatalf("expected 3 tracked submissions, got %d", len(s.prevCmdBufs))
 	}
-	for i := 1; i < len(s.prevCmdSubIdx); i++ {
-		if s.prevCmdSubIdx[i] <= s.prevCmdSubIdx[i-1] {
-			t.Fatalf("submission indices not monotonic: %v", s.prevCmdSubIdx)
+	for i := 1; i < len(s.prevCmdBufs); i++ {
+		if s.prevCmdBufs[i].subIdx <= s.prevCmdBufs[i-1].subIdx {
+			t.Fatalf("submission indices not monotonic: %+v", s.prevCmdBufs)
 		}
 	}
 
 	s.drainCompleted()
-	if len(s.prevCmdBufs) != 0 || len(s.prevCmdSubIdx) != 0 {
-		t.Fatalf("completed submissions retained: %d cmd bufs, %d subIdx entries", len(s.prevCmdBufs), len(s.prevCmdSubIdx))
+	if len(s.prevCmdBufs) != 0 {
+		t.Fatalf("completed submissions retained: %d cmd bufs", len(s.prevCmdBufs))
 	}
-	for _, cb := range s.prevCmdBufs {
-		if cb != nil {
-			t.Fatal("hidden non-nil command buffer pointer behind len 0")
-		}
-	}
+	assertNoStaleBacking(t, s)
 }
 
 // TestInFlightSubmissionNotFreedEarly pins the safety property: a submission
@@ -192,17 +191,17 @@ func TestInFlightSubmissionNotFreedEarly(t *testing.T) {
 
 	// Artificially raise the retained entry above the completion horizon:
 	// the HAL cannot have completed a submission index it never issued.
-	future := s.prevCmdSubIdx[0] + 1_000_000
-	s.prevCmdSubIdx[0] = future
+	future := s.prevCmdBufs[0].subIdx + 1_000_000
+	s.prevCmdBufs[0].subIdx = future
 
 	completed := queue.Poll()
 	s.drainCompleted()
-	if len(s.prevCmdBufs) != 1 || s.prevCmdSubIdx[0] != future {
-		t.Fatalf("in-flight submission dropped early: completed=%d retained=%v", completed, s.prevCmdSubIdx)
+	if len(s.prevCmdBufs) != 1 || s.prevCmdBufs[0].subIdx != future {
+		t.Fatalf("in-flight submission dropped early: completed=%d retained=%+v", completed, s.prevCmdBufs)
 	}
 
 	// Now bring it under the completion horizon: drain must free it.
-	s.prevCmdSubIdx[0] = completed
+	s.prevCmdBufs[0].subIdx = completed
 	s.drainCompleted()
 	if len(s.prevCmdBufs) != 0 {
 		t.Fatal("retained entry not freed once completed")
@@ -243,16 +242,166 @@ func TestMultiFlushFrameBounded(t *testing.T) {
 		for i := 0; i < flushesPerFrame; i++ {
 			surfacePathOnce(t, s, view)
 		}
-		// Frame boundary: the session-side drain the BeginGPUFrame hook calls.
-		if f > 0 {
-			s.drainCompleted()
-		}
-		if r := len(s.prevCmdBufs); r > 2*flushesPerFrame {
-			t.Fatalf("unbounded retention: %d entries at frame %d", r, f)
+		// Frame boundary through the production hook, not a direct drain call:
+		// the test must fail if BeginFrame stops draining completed buffers.
+		// The noop HAL completes synchronously, so retention must return to
+		// zero at every boundary — any other count is the old leak.
+		s.BeginFrame()
+		if r := len(s.prevCmdBufs); r != 0 {
+			t.Fatalf("frame boundary retained completed submissions: %d at frame %d", r, f)
 		}
 	}
-	s.drainCompleted()
+	s.BeginFrame()
 	if len(s.prevCmdBufs) != 0 {
 		t.Fatalf("final retention: %d", len(s.prevCmdBufs))
 	}
+}
+
+// createRenderTextureView allocates a render-attachment texture and returns
+// its view for the given dimensions.
+func createRenderTextureView(t *testing.T, device *wgpu.Device, w, h uint32) *wgpu.TextureView {
+	t.Helper()
+	tex, err := device.CreateTexture(&wgpu.TextureDescriptor{
+		Label:         "session-drain-test",
+		Size:          wgpu.Extent3D{Width: w, Height: h, DepthOrArrayLayers: 1},
+		MipLevelCount: 1,
+		SampleCount:   1,
+		Dimension:     gputypes.TextureDimension2D,
+		Format:        gputypes.TextureFormatBGRA8Unorm,
+		Usage:         wgpu.TextureUsageRenderAttachment | wgpu.TextureUsageTextureBinding,
+	})
+	if err != nil {
+		t.Fatalf("CreateTexture: %v", err)
+	}
+	view, err := device.CreateTextureView(tex, nil)
+	if err != nil {
+		t.Fatalf("CreateTextureView: %v", err)
+	}
+	return view
+}
+
+// assertNoStaleBacking asserts that no live command-buffer pointer survives in
+// the backing array behind the logical length (a clear() must have zeroed it),
+// so allocator reuse cannot keep a freed submission reachable.
+func assertNoStaleBacking(t *testing.T, s *GPURenderSession) {
+	t.Helper()
+	tail := s.prevCmdBufs[:cap(s.prevCmdBufs)]
+	for i := len(s.prevCmdBufs); i < len(tail); i++ {
+		if tail[i].cb != nil {
+			t.Fatalf("stale command buffer behind length at backing index %d", i)
+		}
+	}
+}
+
+// TestResizeBetweenFlushesKeepsPairing pins the invariant that every tracked
+// submission keeps its command buffer and its queue submission index together.
+// The render target is resized between two flushes of the same frame, which
+// exercises the ensureTexturesForView drain branch: no stale entry may survive
+// the resize, and the Poll-gated drain must still retain an in-flight index.
+//
+// Before the unification into pendingCmdBuf the resize branch re-sliced the
+// command-buffer slice to [:0] while leaving the parallel index slice intact,
+// so the two arrays drifted apart (index i then belonged to a different
+// submission). This test fails on that drift.
+func TestResizeBetweenFlushesKeepsPairing(t *testing.T) {
+	device, queue, cleanup := createNoopDevice(t)
+	defer cleanup()
+	s := NewGPURenderSession(device, queue, 1)
+	defer s.Destroy()
+
+	view1 := createRenderTextureView(t, device, 128, 128)
+	s.SetSurfaceTarget(view1, 128, 128)
+	surfacePathOnce(t, s, view1)
+
+	// First flush: exactly one paired submission.
+	if len(s.prevCmdBufs) == 0 {
+		t.Fatal("no tracked submission after surface flush")
+	}
+	for i, e := range s.prevCmdBufs {
+		if e.cb == nil {
+			t.Fatalf("entry %d: nil command buffer", i)
+		}
+		if e.subIdx == 0 {
+			t.Fatalf("entry %d: zero submission index", i)
+		}
+		if i > 0 && e.subIdx <= s.prevCmdBufs[i-1].subIdx {
+			t.Fatalf("submission indices not monotonic: %+v", s.prevCmdBufs)
+		}
+	}
+
+	// Raise the retained index above the completion horizon, then resize. The
+	// resize path drains the queue (WaitIdle) and must drop the buffer and its
+	// index together — leaving the index behind is the drift bug.
+	future := s.prevCmdBufs[0].subIdx + 1_000_000
+	s.prevCmdBufs[0].subIdx = future
+
+	view2 := createRenderTextureView(t, device, 96, 96)
+	if err := s.ensureTexturesForView(view2, 96, 96); err != nil {
+		t.Fatalf("ensureTexturesForView resize: %v", err)
+	}
+
+	if len(s.prevCmdBufs) != 0 {
+		t.Fatalf("stale submissions survived the resize: %+v", s.prevCmdBufs)
+	}
+	assertNoStaleBacking(t, s)
+
+	// Flush again at the new size: the list must be rebuilt with fresh pairs.
+	surfacePathOnceDims(t, s, view2, 96, 96)
+	if len(s.prevCmdBufs) != 1 {
+		t.Fatalf("expected 1 tracked submission after second flush, got %d", len(s.prevCmdBufs))
+	}
+	if e := s.prevCmdBufs[0]; e.cb == nil || e.subIdx == 0 {
+		t.Fatalf("second-flush entry not paired: cb=%v subIdx=%d", e.cb, e.subIdx)
+	}
+
+	// Poll-gated drain keeps an in-flight index (the same guarantee
+	// TestInFlightSubmissionNotFreedEarly pins, checked here on the post-resize
+	// list).
+	inflight := s.prevCmdBufs[0].subIdx + 1_000_000
+	s.prevCmdBufs[0].subIdx = inflight
+	completed := queue.Poll()
+	s.drainCompleted()
+	if len(s.prevCmdBufs) != 1 || s.prevCmdBufs[0].subIdx != inflight {
+		t.Fatalf("in-flight submission dropped early: completed=%d retained=%+v", completed, s.prevCmdBufs)
+	}
+	s.prevCmdBufs[0].subIdx = completed
+	s.drainCompleted()
+	if len(s.prevCmdBufs) != 0 {
+		t.Fatalf("retained entry not freed once completed: %d", len(s.prevCmdBufs))
+	}
+	assertNoStaleBacking(t, s)
+}
+
+// TestBeginFrameDrainsCompleted pins the frame-boundary wiring of both
+// BeginFrame entry points: a completed submission is released at the next
+// frame boundary and an in-flight one survives it. The drain must stay wired
+// into the production hooks, not merely be callable from tests.
+func TestBeginFrameDrainsCompleted(t *testing.T) {
+	device, queue, cleanup := createNoopDevice(t)
+	defer cleanup()
+	s := NewGPURenderSession(device, queue, 1)
+	defer s.Destroy()
+
+	view := createRenderTextureView(t, device, 128, 128)
+	s.SetSurfaceTarget(view, 128, 128)
+	surfacePathOnce(t, s, view)
+	if len(s.prevCmdBufs) != 1 {
+		t.Fatalf("expected 1 tracked submission, got %d", len(s.prevCmdBufs))
+	}
+
+	// In-flight submission survives the session frame boundary.
+	s.prevCmdBufs[0].subIdx = queue.Poll() + 1_000_000
+	s.BeginFrame()
+	if len(s.prevCmdBufs) != 1 {
+		t.Fatal("BeginFrame freed an in-flight submission")
+	}
+
+	// Once completed, the context hook releases it.
+	s.prevCmdBufs[0].subIdx = queue.Poll()
+	rc := &GPURenderContext{session: s}
+	rc.BeginFrame()
+	if len(s.prevCmdBufs) != 0 {
+		t.Fatalf("context BeginFrame retained completed submissions: %d", len(s.prevCmdBufs))
+	}
+	assertNoStaleBacking(t, s)
 }
