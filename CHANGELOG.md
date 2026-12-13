@@ -5,7 +5,172 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.52.9] - 2026-12-03
+
+### Fixed
+
+- **NonZero fills through the tile CPU fillers no longer join separate contours**: the tile-based coverage
+  fillers (`SparseStripsFiller`, `TileComputeFiller`) normalized every flattened segment to a downward
+  direction and negated its winding in the same step, so each segment ended up counting as `+1`; the running
+  NonZero winding never returned to zero, and everything to the right of a closed contour — the gaps between
+  contours included — filled solid. The winding now keeps describing the segment's original direction, so
+  every closed contour resolves to zero. Single complex contours routed to the tile fillers were affected as
+  well (detected shapes such as circles and rounded rectangles escape only because the SDF accelerator
+  handles them first); EvenOdd was unaffected (it reads parity). This is what made rotated or sheared text
+  with anti-aliasing render as a solid bar on the CPU path, where the many glyph contours route to the tile
+  fillers, and it fixes holes and opposite-winding nested contours through those fillers too.
+
+## [0.52.8] - 2026-11-27
+
+### Changed
+
+- **wgpu v0.35.0 (ADR-070 package move)**: the GPU path no longer depends on the removed `wgpu/core` package. The
+  dead `gpu.Backend` facade, its stub command encoders and the `GPUSceneRenderer` chain are deleted (about 17.7K
+  lines of legacy wrappers and their tests in `internal/gpu`, no production caller), and the GPU tests build their
+  HAL devices through wgpu's `wgputest` seam. Dependencies: wgpu v0.35.6, naga v0.22.7, gputypes v0.9.2,
+  gpucontext v0.32.1. An app that also uses gogpu needs **gogpu v0.56.0 or newer** with this release — older
+  versions (e.g. v0.54.1) import the `wgpu/hal/*` packages ADR-070 removed, and `go mod tidy` cannot resolve
+  them alongside gg v0.52.8.
+
+### Fixed
+
+- **Native curve subdivision terminates on float32 fixed points** (#541, by @timzifer): the analytic rasterizer
+  subdivided cubics and quadratics against an absolute 0.1 px deviation test with no depth bound. At large
+  coordinates a float32 midpoint can round back to an input point, leaving a child identical to its parent and the
+  deviation never decreasing — a stack overflow that a clip rectangle did not prevent either, because the
+  out-of-bounds guard ran after the recursive branch. Subdivision now carries a depth through the native helpers
+  and emits the remaining chord as a line past depth 10, as the flattening routines already do.
+- **Concurrent `Close` calls are idempotent**: `Context.Close` and the surface `Close` methods checked a plain
+  flag and then set it, so two callers could both run the cleanup and double-free GPU resources. The flag is
+  atomic with a compare-and-swap now — exactly one caller runs the body, the rest return nil.
+- **The per-context GPU render context is created once**: concurrent first use of a `Context` could create two
+  render contexts and leak one; creation and every read now go through a lock.
+- **GPU path draws no longer vanish when no device can be had** (#534, by @timzifer): the four queueing entry
+  points (`FillPath`, `StrokePath`, `FillShape`, `StrokeShape`) now check device readiness before accepting a
+  draw. On a machine without an adapter they report the CPU fallback instead of queueing into a Flush that would
+  drop the work — previously every filled and stroked path disappeared while text still rendered, and no error
+  surfaced.
+- **Standalone GPU initialization on macOS**: the device request is no longer Vulkan-only. Metal is now requested
+  too — the platform set wgpu registers by default — so gg without a device provider uses the GPU on macOS instead
+  of silently falling back to the CPU rasterizer. Windows and Linux keep Vulkan.
+- **Stencil cover pipeline without a session clip layout**: the cover shader always declares the `@group(1)` clip
+  uniform, but the pipeline layout included the group only when the session had attached its shared clip layout.
+  A built-in no-clip group keeps direct renderer use (the render/readback path) valid; naga v0.22+ rejects the
+  mismatch at MSL compile on Metal.
+
+## [0.52.7] - 2026-11-08
+
+### Added
+
+- **Font fallback stays on the GPU text path** (#513, #521, thanks @besmpl) — text drawn with a `MultiFace` or
+  `FilteredFace` that mixes fonts used to fall back to CPU rendering, because the GPU paths need glyph IDs from one
+  font. Text is now split into runs by source font before shaping (`MultiFace.FontRuns`, `FilteredFace.FontRuns`,
+  `text.ShapeRuns`), each glyph keeps the face it came from (`ShapedGlyph.Face`), and single-font runs go to the
+  glyph-mask and MSDF pipelines.
+- **`SetAcceleratorMaxSampleCount`** (#547, thanks @sogonov): caps the MSAA sample count of the GPU
+  accelerator. `1` turns multi-sampling off (`strategyNoMSAA`, the path
+  software adapters already take), and `0` restores the default. The optional
+  `SampleCountAware` interface carries it, and `SDFAccelerator` implements it
+  by forwarding to `GPUShared`. An application that draws only glyph-mask text
+  and pixel-aligned rectangles, such as a terminal UI, looks the same without
+  MSAA. Turning it off frees the 4x color and depth/stencil targets: about
+  120 MB of GPU memory for a 2060x1638 window, with screenshots identical
+  byte for byte.
+
+### Fixed
+
+- **Translucent fills and strokes on the GPU stencil path render at full strength again** (#540, thanks @timzifer) —
+  the renderer stores premultiplied colour for the stencil-then-cover pass and the cover uniform multiplied by alpha
+  a second time, so translucent geometry came out as `alpha²·colour` over the background: darker and grayer than
+  the CPU output. Opaque colours were unaffected, which is why it depended on what was drawn.
+- **`FontSource` keeps one copy of its data** (#546, thanks @sogonov) — `NewFontSource` documented that the caller's
+  slice may be reused, but it parsed the caller's slice and stored a copy that nothing read: reusing the buffer broke
+  the font, and every source held its file twice. It now parses the copy, and `NewFontSourceFromFile` hands over the
+  buffer it just read instead of copying it.
+- **Arbitrary-path clips draw their content in gogpu windows** — with a circle, star or any other non-rectangular
+  clip, nothing inside the clip was drawn when gg rendered into a window (`examples/clip_path`). On that path the
+  frame is recorded into gogpu's command encoder, and gg dropped the pass that marks the clip region in the depth
+  buffer while the clipped content still tested against it. Offscreen rendering with readback was not affected. A
+  GPU readback test now renders through a shared encoder as well.
+- **`ggcanvas.New` reuses the canvas instead of allocating one per frame** (#484, #496, thanks @besmpl) —
+  applications that take a fresh `GPUContextProvider` wrapper every frame and call `ggcanvas.New` with it got a new
+  canvas, context and texture pipeline each time. `New` and `NewWithScale` now return the existing canvas for the
+  same GPU device, size and scale, keyed by the provider's stable device/queue/adapter handles. A different size or
+  scale keeps its own canvas, and `Draw` follows the window's size from `WindowProvider`. `Render` now reads the
+  window provider under the canvas's lifecycle lock, since a concurrent `New` replaces it.
+
+### Changed
+
+- **Dependencies:** wgpu v0.34.10, naga v0.21.5, gpucontext v0.31.3, gputypes v0.8.2, go-webgpu/goffi v0.6.8,
+  go-webgpu/webgpu v0.5.5. wgpu v0.34.10 releases resources before they are submitted, refcounts samplers and holds
+  them from bind groups, keeps a texture alive from its view, and holds the Vulkan dynamic buffer types in the
+  descriptor pool; naga v0.21.5 carries the security fixes of the v0.21 line. The `go` line stays 1.25.0.
+
+## [0.52.6] - 2026-11-08
+
+### Security
+
+- **naga v0.21.4** — gg compiles its shaders with naga, and naga before v0.21.3 could overflow the stack on deeply
+  nested WGSL (GHSA-887q-cf99-367r). gg only parses its own embedded shaders, so gg itself is not exposed, but
+  `govulncheck` flags the reachable parser; this release requires the fixed naga.
+
+### Fixed
+
+- **gg builds with gogpu v0.54.0 and the current GPU modules** (#531, #535) — gg v0.52.5 required
+  wgpu v0.31.6, gpucontext v0.28.0 and gputypes v0.5.2. gogpu v0.54.0 requires wgpu v0.34.2,
+  gpucontext v0.31.3 and gputypes v0.8.0, and with those gg failed to compile: wgpu v0.34 takes
+  struct arguments for `Draw`, `DrawIndexed`, `SetViewport` and `SetScissorRect`
+  (`gputypes.DrawArgs`, `DrawIndexedArgs`, `Viewport`, `ScissorRect`), and gpucontext v0.31 changed
+  `UpdateRegion`. Every call site is migrated.
+
+- **`ggcanvas` partial upload uses the strided `UpdateRegion`** (#529, @lkmavi) — damaged regions are
+  uploaded with `gpucontext.TextureRegionUpdater.UpdateRegion(region, data, layout)` and
+  `ImageDataLayout{BytesPerRow: width*4}` straight from the pixmap buffer, without the per-region copy.
+
+- **No compute pipelines on adapters without compute shaders** (ADR-071) — the GPU accelerator now
+  checks `DownlevelFlagsComputeShaders` (from the shared `DeviceProvider`, or from the adapter in
+  standalone mode) before creating the Vello compute pipelines. GLES 3.0 and WebGL2 skip them cleanly
+  and use the CPU coverage filler, instead of failing at pipeline creation.
+
+- **Soft-light blend shader used a float vector as the `select()` condition** — `blend_soft_light`
+  in `blend.wgsl` passed `step(...)` (a `vec3<f32>`) to `select()`, which WGSL requires to be
+  `bool` or `vecN<bool>`. Rust naga, browsers and naga v0.21.0 reject the shader; older naga
+  backends disagreed on its result (SPIR-V converted with `!= 0`, the HLSL failed under DXC,
+  the DXIL was invalid). The condition is now the equivalent comparison (`dst <= 0.25`,
+  `src <= 0.5`), so the output is unchanged. A test parses and validates every gg shader with
+  naga, whose validator now enforces the rule.
+
+- **Standalone stencil and SDF readback padded to 256-byte rows** — `CopyTextureToBuffer` needs `BytesPerRow` to be
+  a multiple of 256, which wgpu checks since v0.34.7. The standalone `StencilRenderer.RenderPath` and SDF pipeline
+  readback helpers used `width*4` and failed for widths that are not a multiple of 64 pixels. The frame rendering
+  path already padded its rows and was not affected. Both helpers now pad the rows and strip the padding after the
+  copy, and tests cover both at an unaligned width.
+
+- **Text pipelines leaked a sampler when the clip layout arrived after first use** — the MSDF and glyph-mask
+  pipelines are rebuilt once the clip bind layout is set, and the rebuild created a new sampler over the old one,
+  which then outlived the device (Vulkan validation: `VUID-vkDestroyDevice-device-05137` on close). The sampler does
+  not depend on the clip layout and is now kept across the rebuild.
+
+- **Translucent `image.RGBA` drew too dark** (#532, @kivutar) — Go's `image.RGBA` is premultiplied, but
+  `FromStdImage` stored it as straight RGBA, so the alpha was applied twice. It is kept as premultiplied now, and
+  other image types go through `NRGBAModel`.
+
+- **Damage-path docs state the buffer-age contract** — `FlushGPUWithViewDamage`, `RenderDirectWithDamage` and
+  `RenderDirectWithDamageRects` keep the target image's own last contents outside the damage rect. With a rotating
+  swapchain that image can be several frames old, so the caller unions the damage over the image's age.
+
+### Added
+
+- **`render.NullDeviceHandle` implements `Features()` and `DownlevelCapabilities()`** (#529), as the
+  gpucontext v0.31 `DeviceProvider` requires; both return zero values.
+
+### Changed
+
+- **Dependencies:** wgpu v0.34.9, naga v0.21.4, gpucontext v0.31.3, gputypes v0.8.2, golang.org/x/image v0.45.0,
+  golang.org/x/text v0.41.0 (the newest releases that keep the Go 1.25 minimum; later ones require Go 1.26).
+
+- **Readback no longer issues manual texture barriers** — wgpu v0.34.6+ transitions textures for copies itself, so
+  the explicit `TransitionTextures` calls around the MSAA resolve readback are gone.
 
 ## [0.52.5] - 2026-08-26
 

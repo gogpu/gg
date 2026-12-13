@@ -16,6 +16,22 @@ import (
 	"github.com/gogpu/wgpu"
 )
 
+// readyShared returns a GPUShared with a usable noop device and deviceReady set,
+// so tests that exercise queueing are deterministic on every machine. Without it
+// they lean on the lazy ensureGPU: where no adapter exists (CI runners) it fails
+// and the queueing operations correctly report the CPU fallback (#534), which
+// TestDrawOperationsRequireReadyDevice pins separately.
+func readyShared(t *testing.T) *GPUShared {
+	t.Helper()
+	device, queue, cleanup := createNoopDevice(t)
+	t.Cleanup(cleanup)
+	s := NewGPUShared()
+	s.device = device
+	s.queue = queue
+	s.deviceReady = true
+	return s
+}
+
 // TestSDFAccelerator_SetPipelineMode verifies pipeline mode is stored.
 func TestSDFAccelerator_SetPipelineMode(t *testing.T) {
 	a := &SDFAccelerator{shared: NewGPUShared()}
@@ -55,7 +71,7 @@ func TestSDFAccelerator_CanCompute_WithVelloNotReady(t *testing.T) {
 // TestSDFAccelerator_SceneStats_Accumulation verifies that FillPath and FillShape
 // increment scene stats via the default context.
 func TestSDFAccelerator_SceneStats_Accumulation(t *testing.T) {
-	s := NewGPUShared()
+	s := readyShared(t)
 	s.gpuReady = true
 	a := &SDFAccelerator{shared: s}
 	target := makeTestTarget(100, 100)
@@ -103,7 +119,7 @@ func TestSDFAccelerator_SceneStats_Accumulation(t *testing.T) {
 // TestSDFAccelerator_SceneStats_ResetOnFlush verifies that Flush resets
 // scene stats for the next frame.
 func TestSDFAccelerator_SceneStats_ResetOnFlush(t *testing.T) {
-	s := NewGPUShared()
+	s := readyShared(t)
 	s.gpuReady = true
 	a := &SDFAccelerator{shared: s}
 	target := makeTestTarget(100, 100)
@@ -125,8 +141,16 @@ func TestSDFAccelerator_SceneStats_ResetOnFlush(t *testing.T) {
 		t.Fatalf("before Flush: ShapeCount = %d, want 1", stats.ShapeCount)
 	}
 
-	// Flush resets stats (via Flush on default context).
-	_ = a.Flush(target)
+	// Flush resets stats (via Flush on default context). Without a GPU adapter
+	// the flush falls back to the CPU and never reaches the reset, so this is
+	// an adapter-dependent path: skip where no adapter exists, and fail
+	// instead of skipping when GG_REQUIRE names the GPU (the ecosystem contract).
+	if err := a.Flush(target); err != nil {
+		if errors.Is(err, gg.ErrFallbackToCPU) {
+			skipUnlessRequiredf(t, requireGPU, "GPU flush fell back to the CPU: %v", err)
+		}
+		t.Fatalf("Flush: %v", err)
+	}
 
 	stats := a.SceneStats()
 	if stats.ShapeCount != 0 {
@@ -182,7 +206,7 @@ func TestSDFAccelerator_ComputeMode_DelegatesToVello(t *testing.T) {
 // operations never go to VelloAccelerator even if it's available.
 func TestSDFAccelerator_RenderPassMode_IgnoresVello(t *testing.T) {
 	vello := &VelloAccelerator{gpuReady: true}
-	s := NewGPUShared()
+	s := readyShared(t)
 	s.gpuReady = true
 	s.velloAccel = vello
 
@@ -277,7 +301,7 @@ func TestSDFAccelerator_Interfaces(t *testing.T) {
 // TestGPURenderContext_Isolation verifies two GPURenderContexts have isolated
 // pending command queues.
 func TestGPURenderContext_Isolation(t *testing.T) {
-	s := NewGPUShared()
+	s := readyShared(t)
 	s.gpuReady = true
 
 	rc1 := s.NewRenderContext()
@@ -498,7 +522,7 @@ func TestGPURenderContext_BaseLayer_DoesNotAffectOtherCounts(t *testing.T) {
 // Regression test for TASK-GG-STROKE-REGRESSION-374: PR #379 changed routing
 // to != PipelineModeRenderPass, breaking GPU-direct stroke rendering in ui.
 func TestStrokeRouting_AutoModeUsesStencil(t *testing.T) {
-	s := NewGPUShared()
+	s := readyShared(t)
 	s.gpuReady = true
 	s.velloAccel = &VelloAccelerator{gpuReady: true}
 	rc := &GPURenderContext{shared: s}
@@ -557,7 +581,7 @@ func TestStrokeRouting_ComputeModeUsesVello(t *testing.T) {
 // in PipelineModeAuto route through stencil, not Vello. Same GPU-direct
 // issue as strokes — Vello ignores target.View.
 func TestEvenOddFillRouting_AutoModeUsesStencil(t *testing.T) {
-	s := NewGPUShared()
+	s := readyShared(t)
 	s.gpuReady = true
 	s.velloAccel = &VelloAccelerator{gpuReady: true}
 	rc := &GPURenderContext{shared: s}
@@ -589,9 +613,73 @@ func TestResolveSampleCount_NoopDevice(t *testing.T) {
 	device, _, cleanup := createNoopDevice(t)
 	defer cleanup()
 
-	sc := resolveSampleCount(device)
+	sc := resolveSampleCount(device, 0)
 	if sc != 4 {
 		t.Errorf("resolveSampleCount(noop) = %d, want 4", sc)
+	}
+}
+
+// TestResolveSampleCount_Cap verifies that a SetMaxSampleCount cap below 4
+// resolves to 1x without probing, and that 0 or 4 and above leave the probe.
+func TestResolveSampleCount_Cap(t *testing.T) {
+	device, _, cleanup := createNoopDevice(t)
+	defer cleanup()
+
+	for _, tt := range []struct{ maxSamples, want uint32 }{
+		{0, 4}, {1, 1}, {2, 1}, {3, 1}, {4, 4}, {8, 4},
+	} {
+		if got := resolveSampleCount(device, tt.maxSamples); got != tt.want {
+			t.Errorf("resolveSampleCount(noop, cap %d) = %d, want %d", tt.maxSamples, got, tt.want)
+		}
+	}
+	// A 1x cap needs no device: it never probes.
+	if got := resolveSampleCount(nil, 1); got != 1 {
+		t.Errorf("resolveSampleCount(nil, cap 1) = %d, want 1", got)
+	}
+}
+
+// TestGPUShared_SetMaxSampleCount verifies that the cap reaches the resolved
+// count and the strategy, and that SampleCount reflects it before init.
+func TestGPUShared_SetMaxSampleCount(t *testing.T) {
+	s := NewGPUShared()
+	defer s.Close()
+
+	s.SetMaxSampleCount(1)
+	if sc := s.SampleCount(); sc != 1 {
+		t.Errorf("SampleCount() before init with cap 1 = %d, want 1", sc)
+	}
+
+	device, _, cleanup := createNoopDevice(t)
+	defer cleanup()
+	s.mu.Lock()
+	s.sampleCount = resolveSampleCount(device, s.maxSampleCount)
+	strategy := s.detectStrategy()
+	s.mu.Unlock()
+	if s.SampleCount() != 1 || strategy != strategyNoMSAA {
+		t.Errorf("with cap 1: SampleCount() = %d, strategy %v; want 1, %v", s.SampleCount(), strategy, strategyNoMSAA)
+	}
+
+	s.SetMaxSampleCount(0)
+	if got := resolveSampleCount(device, s.maxSampleCount); got != 4 {
+		t.Errorf("cap removed: resolved %d, want 4", got)
+	}
+}
+
+// TestSDFAccelerator_SetMaxSampleCount verifies the forwarding to GPUShared,
+// with a negative cap taken as no cap.
+func TestSDFAccelerator_SetMaxSampleCount(t *testing.T) {
+	a := &SDFAccelerator{shared: NewGPUShared()}
+	defer a.shared.Close()
+
+	var _ gg.SampleCountAware = a
+	for _, tt := range []struct {
+		n    int
+		want uint32
+	}{{1, 1}, {4, 4}, {-3, 0}, {0, 0}} {
+		a.SetMaxSampleCount(tt.n)
+		if a.shared.maxSampleCount != tt.want {
+			t.Errorf("SetMaxSampleCount(%d): cap = %d, want %d", tt.n, a.shared.maxSampleCount, tt.want)
+		}
 	}
 }
 

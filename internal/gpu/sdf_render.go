@@ -486,7 +486,7 @@ func (p *SDFRenderPipeline) RecordDraws(rp *wgpu.RenderPassEncoder, resources *s
 		rp.SetBindGroup(1, clipBG, nil)
 	}
 	rp.SetVertexBuffer(0, resources.vertBuf, 0)
-	rp.Draw(resources.vertCount, 1, resources.firstVertex, 0)
+	rp.Draw(gputypes.DrawArgs{VertexCount: resources.vertCount, InstanceCount: 1, FirstVertex: resources.firstVertex, FirstInstance: 0})
 }
 
 // destroyPipeline releases all pipeline resources in reverse creation order.
@@ -553,23 +553,14 @@ func (p *SDFRenderPipeline) encodeAndReadback(
 	rp.SetPipeline(p.pipeline)
 	rp.SetBindGroup(0, bindGroup, nil)
 	rp.SetVertexBuffer(0, vertBuf, 0)
-	rp.Draw(vertexCount, 1, 0, 0)
+	rp.Draw(gputypes.DrawArgs{VertexCount: vertexCount, InstanceCount: 1, FirstVertex: 0, FirstInstance: 0})
 	_ = rp.End()
 
-	// VK-LAYOUT-001: After MSAA resolve the texture is in
-	// COLOR_ATTACHMENT_OPTIMAL layout. CopyTextureToBuffer requires
-	// TRANSFER_SRC_OPTIMAL. Insert an explicit barrier to transition.
-	// This is a no-op on Metal, GLES, software, and noop backends.
-	encoder.TransitionTextures([]wgpu.TextureBarrier{{
-		Texture: p.resolveTex,
-		Usage: wgpu.TextureUsageTransition{
-			OldUsage: gputypes.TextureUsageRenderAttachment,
-			NewUsage: gputypes.TextureUsageCopySrc,
-		},
-	}})
+	// No manual barrier before the copy: wgpu's tracker transitions the resolve texture (wgpu ≥ v0.34.6).
 
 	// Copy resolve texture to staging buffer for readback.
-	pixelBufSize := uint64(w) * uint64(h) * 4
+	rowPitch := readbackRowPitch(w)
+	pixelBufSize := uint64(rowPitch) * uint64(h)
 	stagingBuf, err := p.device.CreateBuffer(&wgpu.BufferDescriptor{
 		Label: "sdf_render_staging",
 		Size:  pixelBufSize,
@@ -582,7 +573,7 @@ func (p *SDFRenderPipeline) encodeAndReadback(
 	defer stagingBuf.Release()
 
 	encoder.CopyTextureToBuffer(p.resolveTex, stagingBuf, []wgpu.BufferTextureCopy{{
-		BufferLayout: wgpu.ImageDataLayout{Offset: 0, BytesPerRow: w * 4, RowsPerImage: h},
+		BufferLayout: wgpu.ImageDataLayout{Offset: 0, BytesPerRow: rowPitch, RowsPerImage: h},
 		TextureBase:  wgpu.ImageCopyTexture{Texture: p.resolveTex, MipLevel: 0},
 		Size:         wgpu.Extent3D{Width: w, Height: h, DepthOrArrayLayers: 1},
 	}})
@@ -615,7 +606,7 @@ func (p *SDFRenderPipeline) encodeAndReadback(
 		slogger().Warn("unmap failed", "err", err)
 	}
 
-	compositeBGRAOverRGBA(readback, target.Data, target.Width*target.Height)
+	compositeBGRAOverRGBA(unpadRows(readback, w, h, rowPitch), target.Data, target.Width*target.Height)
 	return nil
 }
 

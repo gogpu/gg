@@ -141,7 +141,11 @@ test(path): add iterator edge case tests
 
 - **Focused:** One feature or fix per PR
 - **Tested:** Include tests for new functionality
-- **Documented:** Update relevant docs (README, CHANGELOG for releases)
+- **Documented:** Update the user-facing docs the change touches (README, package docs, examples).
+- **Don't edit `CHANGELOG.md`.** The maintainer writes the entry under `[Unreleased]` with your credit
+  (`(#123, by @you)`) — as a separate commit or at release preparation — so entries are written once and in one
+  voice and no two PRs conflict on the `[Unreleased]` section. Write the user-visible summary in your PR
+  description instead.
 - **Clean history:** Squash commits if needed
 - **CI passing:** All GitHub Actions checks must pass
 

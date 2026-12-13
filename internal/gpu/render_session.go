@@ -535,7 +535,7 @@ func (s *GPURenderSession) ClearScissorRect() {
 // render pass encoder. Call this after BeginRenderPass and before draw calls.
 func (s *GPURenderSession) applyScissorRect(rp *wgpu.RenderPassEncoder) {
 	if s.scissorRect != nil {
-		rp.SetScissorRect(s.scissorRect[0], s.scissorRect[1], s.scissorRect[2], s.scissorRect[3])
+		rp.SetScissorRect(gputypes.ScissorRect{X: s.scissorRect[0], Y: s.scissorRect[1], Width: s.scissorRect[2], Height: s.scissorRect[3]})
 	}
 }
 
@@ -939,6 +939,11 @@ func (s *GPURenderSession) RenderFrameGrouped(target gg.GPURenderTarget, groups 
 	// ADR-056: with a shared encoder, submit happens AFTER this function returns.
 	// Releasing bind groups here would destroy them before the GPU uses them.
 	// Defer to BeginFrame() where VSync guarantees GPU completion.
+	//
+	// The group keeps its depthClipRes: recordGroupDraws below records the clip's
+	// depth pass from it. Clearing it here dropped that pass on the shared-encoder
+	// path (every gogpu window) while the content still tested against the depth
+	// buffer, so nothing inside the clip was drawn (P1-GPU-042).
 	if sharedEncoder == nil {
 		defer s.releaseDepthClipResources(grpRes)
 		defer s.releasePendingBindGroups()
@@ -946,7 +951,6 @@ func (s *GPURenderSession) RenderFrameGrouped(target gg.GPURenderTarget, groups 
 		for i := range grpRes {
 			if grpRes[i].depthClipRes != nil {
 				s.pendingDepthClipRelease = append(s.pendingDepthClipRelease, grpRes[i].depthClipRes)
-				grpRes[i].depthClipRes = nil
 			}
 		}
 	}
@@ -1720,12 +1724,6 @@ func (s *GPURenderSession) buildStencilResourcesBatch(paths []StencilPathCommand
 	result := make([]*stencilCoverBuffers, len(paths))
 	for i := range paths {
 		cmd := &paths[i]
-		color := gg.RGBA{
-			R: float64(cmd.Color[0]),
-			G: float64(cmd.Color[1]),
-			B: float64(cmd.Color[2]),
-			A: float64(cmd.Color[3]),
-		}
 
 		// Destroy old pooled entry and create fresh buffers.
 		// Stencil paths vary wildly per frame (different vertex counts, colors),
@@ -1734,7 +1732,7 @@ func (s *GPURenderSession) buildStencilResourcesBatch(paths []StencilPathCommand
 			s.stencilBufPool[i].destroy()
 			s.stencilBufPool[i] = nil
 		}
-		bufs, err := s.stencilRenderer.createRenderBuffers(w, h, cmd.Vertices, cmd.CoverQuad, color)
+		bufs, err := s.stencilRenderer.createRenderBuffers(w, h, cmd.Vertices, cmd.CoverQuad, cmd.Color)
 		if err != nil {
 			// Clean up buffers created in this batch.
 			for j := 0; j < i; j++ {
@@ -2657,7 +2655,7 @@ func (s *GPURenderSession) encodeSubmitReadback(
 	if rpErr != nil {
 		return fmt.Errorf("begin render pass: %w", rpErr)
 	}
-	rp.SetViewport(0, 0, float32(w), float32(h), 0, 1)
+	rp.SetViewport(gputypes.Viewport{X: 0, Y: 0, Width: float32(w), Height: float32(h), MinDepth: 0, MaxDepth: 1})
 	s.applyScissorRect(rp)
 
 	// Bind no-clip at @group(1) for non-grouped path (no RRect clip).
@@ -2694,17 +2692,8 @@ func (s *GPURenderSession) encodeSubmitReadback(
 		slogger().Warn("render pass End failed", "err", endErr)
 	}
 
-	// VK-LAYOUT-001: After MSAA resolve the texture is in
-	// COLOR_ATTACHMENT_OPTIMAL layout. CopyTextureToBuffer requires
-	// TRANSFER_SRC_OPTIMAL. Insert an explicit barrier to transition.
-	// This is a no-op on Metal, GLES, software, and noop backends.
-	encoder.TransitionTextures([]wgpu.TextureBarrier{{
-		Texture: s.textures.resolveTex,
-		Usage: wgpu.TextureUsageTransition{
-			OldUsage: gputypes.TextureUsageRenderAttachment,
-			NewUsage: gputypes.TextureUsageCopySrc,
-		},
-	}})
+	// No manual barrier before the copy: since wgpu v0.34.6 CopyTextureToBuffer records its own CopySrc usage in
+	// the tracker and transitions the resolve texture (Rust wgpu-core copy_texture_to_buffer parity).
 
 	// Mark encoder as consumed before handing to copySubmitAndReadback,
 	// which calls Finish() internally.
@@ -2737,9 +2726,7 @@ func (s *GPURenderSession) copySubmitAndReadback(
 
 	// Copy resolve texture to staging buffer for CPU readback.
 	// WebGPU (and DX12) requires BytesPerRow aligned to 256 bytes.
-	bytesPerRow := w * 4
-	const copyPitchAlignment = 256
-	alignedBytesPerRow := (bytesPerRow + copyPitchAlignment - 1) &^ (copyPitchAlignment - 1)
+	alignedBytesPerRow := readbackRowPitch(w)
 	stagingBufSize := uint64(alignedBytesPerRow) * uint64(h)
 
 	stagingBuf, err := s.device.CreateBuffer(&wgpu.BufferDescriptor{
@@ -2758,18 +2745,8 @@ func (s *GPURenderSession) copySubmitAndReadback(
 		Size:         wgpu.Extent3D{Width: w, Height: h, DepthOrArrayLayers: 1},
 	}})
 
-	// Transition resolve texture back to RenderAttachment so the next frame's
-	// render pass End() can transition from RENDER_TARGET → RESOLVE_DEST.
-	// Without this, the texture remains in COPY_SOURCE and the next resolve
-	// barrier (which expects RENDER_TARGET) would be invalid on DX12.
-	encoder.TransitionTextures([]wgpu.TextureBarrier{{
-		Texture: s.textures.resolveTex,
-		Usage: wgpu.TextureUsageTransition{
-			OldUsage: gputypes.TextureUsageCopySrc,
-			NewUsage: gputypes.TextureUsageRenderAttachment,
-		},
-	}})
-
+	// The tracker also moves the resolve texture back to its render-attachment state when the next pass uses it,
+	// so no manual transition back is needed (wgpu ≥ v0.34.6).
 	cmdBuf, err := encoder.Finish()
 	if err != nil {
 		return fmt.Errorf("end encoding: %w", err)
@@ -2803,19 +2780,7 @@ func (s *GPURenderSession) copySubmitAndReadback(
 	// Compositing (Porter-Duff "over") preserves existing pixmap content where
 	// the GPU rendered transparent pixels. This is essential when Flush() is
 	// called multiple times per frame (e.g., before each CPU text draw).
-	if alignedBytesPerRow == bytesPerRow {
-		// No padding — fast path.
-		compositeBGRAOverRGBA(readback, target.Data, target.Width*target.Height)
-	} else {
-		// Strip per-row padding from aligned readback data, then composite.
-		tight := make([]byte, uint64(bytesPerRow)*uint64(h))
-		for row := uint32(0); row < h; row++ {
-			srcOff := int(row) * int(alignedBytesPerRow)
-			dstOff := int(row) * int(bytesPerRow)
-			copy(tight[dstOff:dstOff+int(bytesPerRow)], readback[srcOff:srcOff+int(bytesPerRow)])
-		}
-		compositeBGRAOverRGBA(tight, target.Data, target.Width*target.Height)
-	}
+	compositeBGRAOverRGBA(unpadRows(readback, w, h, alignedBytesPerRow), target.Data, target.Width*target.Height)
 	return nil
 }
 
@@ -2876,7 +2841,7 @@ func (s *GPURenderSession) encodeSubmitSurface(
 	if rpErr != nil {
 		return fmt.Errorf("begin render pass: %w", rpErr)
 	}
-	rp.SetViewport(0, 0, float32(w), float32(h), 0, 1)
+	rp.SetViewport(gputypes.Viewport{X: 0, Y: 0, Width: float32(w), Height: float32(h), MinDepth: 0, MaxDepth: 1})
 	s.applyScissorRect(rp)
 
 	// Clip bind group is passed to each RecordDraws (must be bound AFTER
@@ -3008,9 +2973,9 @@ func (s *GPURenderSession) recordGroupDraws(rp *wgpu.RenderPassEncoder, gr *grou
 // framebuffer (w x h). When non-nil, the scissor clips to the given rect.
 func (s *GPURenderSession) applyGroupScissor(rp *wgpu.RenderPassEncoder, rect *[4]uint32, w, h uint32) {
 	if rect != nil {
-		rp.SetScissorRect(rect[0], rect[1], rect[2], rect[3])
+		rp.SetScissorRect(gputypes.ScissorRect{X: rect[0], Y: rect[1], Width: rect[2], Height: rect[3]})
 	} else {
-		rp.SetScissorRect(0, 0, w, h)
+		rp.SetScissorRect(gputypes.ScissorRect{X: 0, Y: 0, Width: w, Height: h})
 	}
 }
 
@@ -3030,7 +2995,7 @@ func (s *GPURenderSession) applyGroupScissorWithDamage(rp *wgpu.RenderPassEncode
 	if !valid {
 		return false
 	}
-	rp.SetScissorRect(x, y, dw, dh)
+	rp.SetScissorRect(gputypes.ScissorRect{X: x, Y: y, Width: dw, Height: dh})
 	return true
 }
 
@@ -3165,11 +3130,11 @@ func (s *GPURenderSession) encodeSubmitReadbackGrouped(
 	if rpErr != nil {
 		return fmt.Errorf("begin render pass: %w", rpErr)
 	}
-	rp.SetViewport(0, 0, float32(w), float32(h), 0, 1)
+	rp.SetViewport(gputypes.Viewport{X: 0, Y: 0, Width: float32(w), Height: float32(h), MinDepth: 0, MaxDepth: 1})
 
 	// Base layer: pixmap textured quad drawn FIRST, before all tiers (ADR-015).
 	if baseLayerRes != nil && len(baseLayerRes.drawCalls) > 0 {
-		rp.SetScissorRect(0, 0, w, h)
+		rp.SetScissorRect(gputypes.ScissorRect{X: 0, Y: 0, Width: w, Height: h})
 		s.imagePipeline.RecordDraws(rp, baseLayerRes, s.noClipBindGroup)
 	}
 
@@ -3183,16 +3148,7 @@ func (s *GPURenderSession) encodeSubmitReadbackGrouped(
 		slogger().Warn("render pass End failed", "err", endErr)
 	}
 
-	// VK-LAYOUT-001: After MSAA resolve the texture is in
-	// COLOR_ATTACHMENT_OPTIMAL layout. CopyTextureToBuffer requires
-	// TRANSFER_SRC_OPTIMAL. Insert an explicit barrier to transition.
-	encoder.TransitionTextures([]wgpu.TextureBarrier{{
-		Texture: s.textures.resolveTex,
-		Usage: wgpu.TextureUsageTransition{
-			OldUsage: gputypes.TextureUsageRenderAttachment,
-			NewUsage: gputypes.TextureUsageCopySrc,
-		},
-	}})
+	// No manual barrier before the copy: wgpu's tracker transitions the resolve texture (wgpu ≥ v0.34.6).
 
 	// Mark encoder as consumed before handing to copySubmitAndReadback,
 	// which calls Finish() internally.
@@ -3294,7 +3250,7 @@ func (s *GPURenderSession) encodeBlitOnlyPass(
 	if err != nil {
 		return fmt.Errorf("begin blit render pass: %w", err)
 	}
-	rp.SetViewport(0, 0, float32(w), float32(h), 0, 1)
+	rp.SetViewport(gputypes.Viewport{X: 0, Y: 0, Width: float32(w), Height: float32(h), MinDepth: 0, MaxDepth: 1})
 
 	// ADR-028: base layer drawn once per damage rect (per-draw dynamic scissor).
 	// Multi-rect: N small scissors. Single rect: 1 scissor. No rects: full surface.
@@ -3302,7 +3258,7 @@ func (s *GPURenderSession) encodeBlitOnlyPass(
 		for _, dr := range damageRects {
 			dx, dy, dw, dh, valid := computeDamageScissor(nil, w, h, dr)
 			if valid {
-				rp.SetScissorRect(dx, dy, dw, dh)
+				rp.SetScissorRect(gputypes.ScissorRect{X: dx, Y: dy, Width: dw, Height: dh})
 				s.imagePipeline.RecordBlitDraws(rp, baseLayerRes)
 			}
 		}
@@ -3415,10 +3371,10 @@ func (s *GPURenderSession) encodeGroupedSurfacePass(
 	if err != nil {
 		return fmt.Errorf("begin grouped surface pass: %w", err)
 	}
-	rp.SetViewport(0, 0, float32(w), float32(h), 0, 1)
+	rp.SetViewport(gputypes.Viewport{X: 0, Y: 0, Width: float32(w), Height: float32(h), MinDepth: 0, MaxDepth: 1})
 
 	if baseLayerRes != nil && len(baseLayerRes.drawCalls) > 0 {
-		rp.SetScissorRect(0, 0, w, h)
+		rp.SetScissorRect(gputypes.ScissorRect{X: 0, Y: 0, Width: w, Height: h})
 		s.imagePipeline.RecordDraws(rp, baseLayerRes, s.noClipBindGroup)
 	}
 	for i := range grpRes {
@@ -3481,8 +3437,8 @@ func (s *GPURenderSession) encodeSurfaceCompositePass(
 	if err != nil {
 		return fmt.Errorf("begin surface composite pass: %w", err)
 	}
-	rp.SetViewport(0, 0, float32(w), float32(h), 0, 1)
-	rp.SetScissorRect(0, 0, w, h)
+	rp.SetViewport(gputypes.Viewport{X: 0, Y: 0, Width: float32(w), Height: float32(h), MinDepth: 0, MaxDepth: 1})
+	rp.SetScissorRect(gputypes.ScissorRect{X: 0, Y: 0, Width: w, Height: h})
 
 	// Build resources for the legacy path using the composite texture.
 	res, buildErr := s.buildLegacySurfaceCompositeResources(w, h)
@@ -3597,14 +3553,14 @@ func (s *GPURenderSession) encodeBlitToEncoder(
 	if err != nil {
 		return fmt.Errorf("begin shared blit pass: %w", err)
 	}
-	rp.SetViewport(0, 0, float32(w), float32(h), 0, 1)
+	rp.SetViewport(gputypes.Viewport{X: 0, Y: 0, Width: float32(w), Height: float32(h), MinDepth: 0, MaxDepth: 1})
 
 	// ADR-028: base layer per-rect scissor (same as encodeBlitOnlyPass).
 	if hasDamage {
 		for _, dr := range damageRects {
 			dx, dy, dw, dh, valid := computeDamageScissor(nil, w, h, dr)
 			if valid {
-				rp.SetScissorRect(dx, dy, dw, dh)
+				rp.SetScissorRect(gputypes.ScissorRect{X: dx, Y: dy, Width: dw, Height: dh})
 				s.imagePipeline.RecordBlitDraws(rp, baseLayerRes)
 			}
 		}

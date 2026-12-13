@@ -19,10 +19,18 @@
 
 ---
 
-## Current State: v0.51.0
+## Current State: v0.52.9
 
 ✅ **Production-ready** with GPU-accelerated rendering:
-- **Forward-diff curve edges** (ADR-063) — Skia AAA forward-diff pipeline (updateQuadratic/updateCubic) with deviation-based subdivision. Value-type curve edges (zero per-edge heap allocs). 30% faster on small paths
+- **Tile coverage filler winding fix** (#571) — NonZero fills through the tile coverage fillers no longer join separate contours; rotated or sheared anti-aliased text on the CPU path renders correctly
+- **wgpu v0.35.6 / ADR-070 adaptation** — the GPU path runs on the current wgpu stack (wgpu v0.35.6, naga v0.22.7, gputypes v0.9.2, gpucontext v0.32.1); about 17.7K lines of legacy wrappers around the removed `wgpu/core` are gone
+- **Bounded curve subdivision** (#541) — the analytic rasterizer can no longer stack-overflow on large float32 coordinates
+- **Draws never vanish without a device** (#534) — path draws report the CPU fallback instead of being silently dropped
+- **Thread-safe Close and GPU context** — idempotent `Close`, one render context per `Context`
+- **Font fallback on the GPU text path** (#513) — text with a mixed-font `MultiFace`/`FilteredFace` is split by source face, each glyph keeps its face, and single-font runs stay on the glyph-mask and MSDF pipelines
+- **Reused ggcanvas** (#496, ADR-064) — `New`/`NewWithScale` return the existing canvas for the same device, size and scale, keyed by the provider's GPU handles
+- **MSAA sample-count cap** (#547) — `SetAcceleratorMaxSampleCount(1)` turns multi-sampling off for apps that do not need it
+- **Forward-diff curve edges** (ADR-063) — Skia AAA forward-diff pipeline (updateQuadratic/updateCubic) with deviation-based subdivision. Value-type curve edges (zero per-edge heap allocs).
 - **SVG vector icon rendering** — RenderToScene with stroke hinting for crisp icons at any size
 - **Skia cubicStroke** — direct cubic offset algorithm for higher-quality stroked curves
 - **Hairline rasterizer** — Skia/tiny-skia pattern for thin strokes (device-pixel width ≤ 1.0)
@@ -110,7 +118,18 @@
 
 ## Current Release
 
-### v0.50.11 — Current
+### v0.52.9 — Current
+- [x] **Tile coverage filler winding fix** (#571) — the winding now describes each segment's original direction; NonZero no longer fills the space between contours, and rotated or sheared AA text on the CPU path renders correctly
+
+### v0.52.8 ✅ Released
+- [x] **wgpu v0.35.6 / ADR-070 adaptation** — `wgpu/core` dependency removed, ~17.7K lines of dead wrappers deleted, GPU tests on the `wgputest` seam
+- [x] **Bounded curve subdivision** (#541, @timzifer) — depth-limited native subdivision, no stack overflow at large coordinates
+- [x] **No silent draw loss without a device** (#534, @timzifer) — queueing entry points check device readiness first
+- [x] **Thread safety** — idempotent `Close` (CAS), one GPU render context per `Context`
+- [x] **macOS standalone GPU init** — Metal requested beside Vulkan; stencil cover pipeline valid without a session clip layout
+- [x] **Dependencies** — wgpu v0.35.6, naga v0.22.7, gputypes v0.9.2, gpucontext v0.32.1
+
+### v0.50.11 ✅ Released
 - [x] **Skia AAA forward-diff pipeline** (ADR-063) — updateQuadratic/updateCubic/updateLine ported from Skia, deviation-based curve subdivision
 - [x] **Forward-diff curve edges as default** — 30% faster on small paths, value-type QuadraticEdge/CubicEdge (zero per-edge heap allocs)
 - [x] **SVG vector icon rendering** (#463, #464) — RenderToScene, stroke hinting, scene renderer stroke support
@@ -194,7 +213,7 @@
 - [x] Blit-only fix, type-safe GPU handles (ADR-018), overlay fix, 14 enterprise tests
 
 ### Pre-1.0.0 — Public API Freeze Blockers
-- [ ] **API-001: GPU handle API shape** — generics `Handle[Tag]` vs plain structs (ADR-018 follow-up). Must decide before 1.0.0 — changing after = breaking. See `docs/dev/kanban/0-backlog/API-001-gpu-handle-generics-vs-struct.md`
+- [ ] **API-001: GPU handle API shape** — generics `Handle[Tag]` vs plain structs (ADR-018 follow-up). Must decide before 1.0.0 — changing after = breaking.
 - [ ] **API-002: Eliminate remaining `any`** — `face any` in DrawText (circular dep), `Canvas.texture any` (internal), `PresentTexture(tex any)` (cross-package token)
 - [ ] **API-003: Public API review** — full audit of exported types, methods, interfaces before freeze
 
