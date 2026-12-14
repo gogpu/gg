@@ -1,6 +1,6 @@
 module cjk_text
 
-go 1.25.5
+go 1.27.0
 
 require github.com/gogpu/gg v0.52.9
 

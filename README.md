@@ -12,8 +12,9 @@
   <a href="https://goreportcard.com/report/github.com/gogpu/gg"><img src="https://goreportcard.com/badge/github.com/gogpu/gg" alt="Go Report Card"></a>
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License"></a>
   <a href="https://github.com/gogpu/gg/releases"><img src="https://img.shields.io/github/v/release/gogpu/gg" alt="Latest Release"></a>
-  <a href="https://github.com/gogpu/gg"><img src="https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go" alt="Go Version"></a>
 </p>
+
+**Requirements:** Go 1.27 or newer
 
 <p align="center">
   <sub>Part of the <a href="https://github.com/gogpu">GoGPU</a> ecosystem</sub>
@@ -55,8 +56,6 @@
 ```bash
 go get github.com/gogpu/gg
 ```
-
-**Requirements:** Go 1.25+
 
 ---
 

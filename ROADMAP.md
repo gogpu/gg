@@ -301,7 +301,7 @@
 |-------|-------------|-----------|
 | **3D integration** | Scene graph bridge to gogpu/g3d (PBR, glTF) | Skia → Filament |
 | **Compute shaders for 2D** | Full Vello compute pipeline on GPU (all 9 stages) | linebender/vello |
-| **SIMD rasterization** | Go 1.25+ `goexperiment.simd` for CPU path (AVX-512/NEON) | GoMLX PackGEMM |
+| **SIMD rasterization** | `goexperiment.simd` for CPU path (AVX-512/NEON) | GoMLX PackGEMM |
 | **Animation primitives** | Easing, spring physics, path interpolation | Flutter AnimationController |
 | **Accessibility** | Screen reader text extraction, contrast analysis | Skia SkAnnotation |
 | **Color management** | ICC profiles, Display P3, wide gamut | Skia SkColorSpace |

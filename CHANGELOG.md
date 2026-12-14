@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Requires Go 1.27 or newer (was Go 1.25). **Go floor raised to 1.27** (`go.mod` `go 1.27.0`, the nested example
+  and `tools` modules too): the go line follows the support window N/N−1 — Go 1.25 has reached end of life and
+  Go 1.26's support ends around February 2027, so one supported version keeps the test matrix honest. Dependencies
+  move to wgpu v0.35.8, naga v0.22.9, gputypes v0.9.3 and gpucontext v0.32.2 (goffi v0.6.9 and webgpu v0.6.1
+  indirect). CI reads the floor from `go.mod` with `GOTOOLCHAIN=local` everywhere, the test matrix runs the
+  `stable` alias alongside a `test-minimum` job on the go line, and a `readme-parity` job keeps the README
+  requirements line in sync with `go.mod`. PATCH-level: a go-line raise is not a version event of its own.
+
 ## [0.52.9] - 2026-12-03
 
 ### Fixed

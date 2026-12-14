@@ -6,7 +6,7 @@
 > has two styles over one context: stateful (`SetColor`, `Fill`) and per-call paint. Also: a retained scene graph,
 > 29 blend modes, layers and alpha masks, a Pure Go font stack (TrueType and CFF, variable fonts, OpenType shaping,
 > hinting, MSDF and glyph-mask GPU text), an SVG renderer, and a recording system for PDF/SVG export. CPU rendering
-> needs no GPU; `import _ "github.com/gogpu/gg/gpu"` turns on the GPU accelerator. Go 1.25+, zero CGO. Pre-1.0: the
+> needs no GPU; `import _ "github.com/gogpu/gg/gpu"` turns on the GPU accelerator. Zero CGO. Pre-1.0: the
 > API may change before v1.0.
 
 ## Docs
