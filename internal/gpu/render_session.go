@@ -257,6 +257,13 @@ type GPURenderSession struct {
 	// slices this replaced could drift apart).
 	prevCmdBufs []pendingCmdBuf
 
+	// waitIdle waits for all prior GPU submissions to complete. It is a field
+	// rather than a direct s.device.WaitIdle call so tests can inject a
+	// failure and prove the drain error paths retain resources: freeing a
+	// command buffer or destroying textures without confirmed completion can
+	// reset a still-executing pool (wgpu FreeCommandBuffer contract).
+	waitIdle func() error
+
 	// frameRendered tracks whether at least one render pass has been
 	// submitted to the surface in the current frame. When true, subsequent
 	// passes preserve previously drawn content. Single-sample passes use
@@ -315,6 +322,7 @@ func NewGPURenderSession(device *wgpu.Device, queue *wgpu.Queue, sampleCount uin
 		queue:       queue,
 		sampleCount: sampleCount,
 		antiAlias:   true,
+		waitIdle:    device.WaitIdle,
 	}
 }
 
@@ -343,8 +351,13 @@ func (s *GPURenderSession) SetSurfaceTarget(view *wgpu.TextureView, width, heigh
 	if modeChanged || sizeChanged {
 		// Drain the GPU before destroying textures — an in-flight command
 		// buffer may still reference framebuffers built from these views.
+		// A failed wait does not establish GPU completion, so neither the
+		// pending command buffers nor the textures may be released here:
+		// keep the previous target state and let the next call retry.
 		if len(s.prevCmdBufs) > 0 {
-			s.drainQueue()
+			if err := s.drainQueue(); err != nil {
+				return
+			}
 			s.drainCompletedAll()
 		}
 		s.releaseSurfaceCompositeBinding()
@@ -506,10 +519,15 @@ func (s *GPURenderSession) ensureTexturesForView(activeView *wgpu.TextureView, w
 	// If dimensions are changing and there are in-flight command buffers
 	// from earlier flushes in this frame, drain the GPU before destroying
 	// the old textures. Without this, the earlier flush's render pass
-	// would reference destroyed MSAA textures.
+	// would reference destroyed MSAA textures. A failed wait does not
+	// establish completion, so the resize is refused instead of freeing the
+	// buffers and textures anyway; the pending entries stay tracked for the
+	// next attempt.
 	if s.textures.msaaTex != nil && (s.textures.width != w || s.textures.height != h) {
 		if len(s.prevCmdBufs) > 0 {
-			s.drainQueue()
+			if err := s.drainQueue(); err != nil {
+				return fmt.Errorf("wait for GPU before texture resize: %w", err)
+			}
 			s.drainCompletedAll()
 		}
 	}
@@ -1055,8 +1073,16 @@ func (s *GPURenderSession) Size() (uint32, uint32) {
 func (s *GPURenderSession) Destroy() {
 	// Drain the GPU queue before freeing any in-flight resources.
 	// WaitIdle guarantees all prior submissions are complete (FIFO queue).
+	// If the wait fails, completion is NOT established: keep the pending
+	// command buffers and the textures they may reference rather than
+	// resetting a possibly in-flight pool (FreeCommandBuffer's contract
+	// requires GPU completion). Destroy is retryable — a later call with a
+	// successful wait finishes the teardown; otherwise the device owner
+	// releases what remains with the device.
 	if len(s.prevCmdBufs) > 0 {
-		s.drainQueue()
+		if err := s.drainQueue(); err != nil {
+			return
+		}
 		s.drainCompletedAll()
 	}
 	s.destroyPersistentBuffers()
@@ -1072,10 +1098,16 @@ func (s *GPURenderSession) Destroy() {
 // Since the GPU queue is FIFO, WaitIdle guarantees all prior submissions are done.
 // Only call this on paths that genuinely need an idle GPU (resource
 // destruction on resize/close); per-frame free relies on drainCompleted.
-func (s *GPURenderSession) drainQueue() {
-	if err := s.device.WaitIdle(); err != nil {
-		slogger().Warn("WaitIdle failed during queue drain", "err", err)
+//
+// A non-nil error means completion was NOT confirmed: the caller must not free
+// command buffers or destroy textures on that path (FreeCommandBuffer requires
+// GPU completion), and the pending entries stay tracked for a later retry.
+func (s *GPURenderSession) drainQueue() error {
+	if err := s.waitIdle(); err != nil {
+		slogger().Warn("WaitIdle failed; keeping pending command buffers and textures", "err", err)
+		return err
 	}
+	return nil
 }
 
 // drainCompleted frees command buffers whose queue submission the GPU has

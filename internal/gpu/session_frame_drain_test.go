@@ -3,6 +3,7 @@
 package gpu
 
 import (
+	"errors"
 	"testing"
 
 	gg "github.com/gogpu/gg"
@@ -21,16 +22,6 @@ import (
 //     current frame and in-flight previous submissions are not freed early),
 //   - the old failure mode — prevCmdBufs only ever re-sliced with [:0] —
 //     cannot retain hidden references anymore (drainCompletedAll clears).
-
-// offscreenTarget allocates a small CPU-readback render target.
-func offscreenTarget(w, h uint32) gg.GPURenderTarget {
-	return gg.GPURenderTarget{
-		Width:  int(w),
-		Height: int(h),
-		Data:   make([]uint8, w*h*4),
-		Stride: int(w * 4),
-	}
-}
 
 // surfacePathOnce renders one stencil path directly through the surface
 // encode/submit path (encodeSubmitSurface), which is the path the per-context
@@ -404,4 +395,86 @@ func TestBeginFrameDrainsCompleted(t *testing.T) {
 		t.Fatalf("context BeginFrame retained completed submissions: %d", len(s.prevCmdBufs))
 	}
 	assertNoStaleBacking(t, s)
+}
+
+// TestWaitIdleFailureRetainsResources is the negative control for the WaitIdle
+// error path in the P1 review finding: when the wait does not confirm GPU
+// completion, no command buffer may be freed and no texture may be destroyed
+// (FreeCommandBuffer's contract requires completion). It exercises the three
+// native callers that free-all after a wait — the resize drain in
+// ensureTexturesForView, SetSurfaceTarget, and Destroy — and proves the
+// teardown stays retryable once a later wait succeeds.
+func TestWaitIdleFailureRetainsResources(t *testing.T) {
+	device, queue, cleanup := createNoopDevice(t)
+	defer cleanup()
+	s := NewGPURenderSession(device, queue, 1)
+
+	view1 := createRenderTextureView(t, device, 128, 128)
+	s.SetSurfaceTarget(view1, 128, 128)
+	surfacePathOnce(t, s, view1)
+	if len(s.prevCmdBufs) != 1 {
+		t.Fatalf("expected 1 tracked submission, got %d", len(s.prevCmdBufs))
+	}
+	msaaBefore := s.textures.msaaTex
+	if msaaBefore == nil {
+		t.Fatal("expected shared textures after the first flush")
+	}
+
+	injected := errors.New("injected WaitIdle failure")
+	s.waitIdle = func() error { return injected }
+
+	// 1. Resize: the drain must refuse the resize, not free the pending
+	// buffer or destroy the textures its in-flight pass may reference.
+	view2 := createRenderTextureView(t, device, 96, 96)
+	err := s.ensureTexturesForView(view2, 96, 96)
+	if !errors.Is(err, injected) {
+		t.Fatalf("resize error = %v, want the injected WaitIdle failure", err)
+	}
+	assertDrainFailureRetained(t, s, msaaBefore, 128, 128)
+
+	// 2. Mode/size change: the target switch is refused for the same reason,
+	// so the previous surface state stays self-consistent.
+	s.SetSurfaceTarget(view2, 96, 96)
+	if s.surfaceView != view1 || s.surfaceWidth != 128 || s.surfaceHeight != 128 {
+		t.Fatalf("surface state changed on failed drain: view=%p %dx%d",
+			s.surfaceView, s.surfaceWidth, s.surfaceHeight)
+	}
+	assertDrainFailureRetained(t, s, msaaBefore, 128, 128)
+
+	// 3. Teardown: destroys nothing while completion is unconfirmed.
+	s.Destroy()
+	assertDrainFailureRetained(t, s, msaaBefore, 128, 128)
+
+	// 4. The teardown is retryable: with a working wait it completes and
+	// releases what the failed attempt retained.
+	s.waitIdle = device.WaitIdle
+	s.Destroy()
+	if len(s.prevCmdBufs) != 0 {
+		t.Fatalf("retried Destroy retained %d command buffers", len(s.prevCmdBufs))
+	}
+	if s.textures.msaaTex != nil {
+		t.Fatal("retried Destroy retained textures")
+	}
+	assertNoStaleBacking(t, s)
+}
+
+// assertDrainFailureRetained asserts the failed-drain invariants: the pending
+// submission is still tracked with its pairing intact and the shared textures
+// are the untouched originals at their original size. Freeing a command
+// buffer always drops its entry from prevCmdBufs, so a retained list means no
+// FreeCommandBuffer call happened on this path.
+func assertDrainFailureRetained(t *testing.T, s *GPURenderSession, msaaBefore *wgpu.Texture, wantW, wantH uint32) {
+	t.Helper()
+	if len(s.prevCmdBufs) != 1 {
+		t.Fatalf("pending submissions not retained: %d", len(s.prevCmdBufs))
+	}
+	if e := s.prevCmdBufs[0]; e.cb == nil || e.subIdx == 0 {
+		t.Fatalf("retained entry lost its pairing: cb=%v subIdx=%d", e.cb, e.subIdx)
+	}
+	if s.textures.msaaTex != msaaBefore {
+		t.Fatal("shared textures were replaced or destroyed on a failed drain")
+	}
+	if s.textures.width != wantW || s.textures.height != wantH {
+		t.Fatalf("texture size changed on failed drain: %dx%d", s.textures.width, s.textures.height)
+	}
 }
