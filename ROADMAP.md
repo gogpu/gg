@@ -19,9 +19,17 @@
 
 ---
 
-## Current State: v0.52.9
+## Current State: v0.52.10
 
 ✅ **Production-ready** with GPU-accelerated rendering:
+- **Go 1.27 floor, wgpu v0.35.9** — `go.mod` `go 1.27.0` (the 14 examples and `tools` too); CI reads the floor from `go.mod` (`test-minimum`, `README parity`), GOTOOLCHAIN local everywhere; dependencies wgpu v0.35.9, naga v0.22.9, gputypes v0.9.3, gpucontext v0.32.2
+- **Command buffers freed on submission completion** (#545, @arturonaredo) — one `pendingCmdBuf` slice pairs each buffer with its queue submission index; `Queue.Poll`-gated release, and a failed `WaitIdle` retains buffers and textures
+- **Gradient fills and strokes stay on the CPU** (#539, @timzifer) — the GPU tiers no longer paint gradients as one flat colour
+- **SVG arc control points fixed** (#572, @sulaimwn) — `ParseSVGPath` uses the signed quarter-angle tangent (fixes #567)
+- **Software mode clears on a hardware switch** (#568, @janearc) — switching to a hardware adapter restores the GPU shape pipelines
+- **CPU glyph-mask cache per font** (#543, @timzifer) — bounded LRU per font, released on `FontSource.Close`
+- **Rasterizer active-edge optimizations** (#542, @timzifer) — direct alpha runs, sorted crossing checks, ordered active edge table
+- **Clip coverage mask cache** (#516, @kivutar) — each non-rectangular clip-stack state builds its mask once
 - **Tile coverage filler winding fix** (#571) — NonZero fills through the tile coverage fillers no longer join separate contours; rotated or sheared anti-aliased text on the CPU path renders correctly
 - **wgpu v0.35.6 / ADR-070 adaptation** — the GPU path runs on the current wgpu stack (wgpu v0.35.6, naga v0.22.7, gputypes v0.9.2, gpucontext v0.32.1); about 17.7K lines of legacy wrappers around the removed `wgpu/core` are gone
 - **Bounded curve subdivision** (#541) — the analytic rasterizer can no longer stack-overflow on large float32 coordinates
@@ -118,7 +126,17 @@
 
 ## Current Release
 
-### v0.52.9 — Current
+### v0.52.10 — Current
+- [x] **Go 1.27 floor + wgpu v0.35.9** — `go 1.27.0` in `go.mod`, the examples and `tools`; CI reads the floor from `go.mod`; dependencies wgpu v0.35.9, naga v0.22.9, gputypes v0.9.3, gpucontext v0.32.2
+- [x] **Command buffers freed on submission completion** (#545, @arturonaredo) — `pendingCmdBuf` pairs buffer and submission index; `Queue.Poll`-gated release; failed `WaitIdle` retains buffers and textures
+- [x] **Gradient fills and strokes stay on the CPU** (#539, @timzifer)
+- [x] **SVG arc control points fixed** (#572, @sulaimwn) — fixes #567
+- [x] **Software mode clears on a hardware switch** (#568, @janearc)
+- [x] **CPU glyph-mask cache per font** (#543, @timzifer)
+- [x] **Rasterizer active-edge optimizations** (#542, @timzifer)
+- [x] **Clip coverage mask cache** (#516, @kivutar)
+
+### v0.52.9 ✅ Released
 - [x] **Tile coverage filler winding fix** (#571) — the winding now describes each segment's original direction; NonZero no longer fills the space between contours, and rotated or sheared AA text on the CPU path renders correctly
 
 ### v0.52.8 ✅ Released
