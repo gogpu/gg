@@ -17,6 +17,14 @@ package text
 import (
 	"encoding/binary"
 	"sort"
+	"sync/atomic"
+)
+
+// layoutParseCounts records Coverage and ClassDef format 2 parses.
+// Tests use them to check that a second Shape does not parse again.
+var (
+	layoutClassDefFormat2Parses atomic.Uint64
+	layoutCoverageFormat2Parses atomic.Uint64
 )
 
 // otLayoutHeader holds the parsed header of a GSUB or GPOS table.
@@ -339,6 +347,7 @@ type coverageRange struct {
 }
 
 func parseCoverageFormat2(data []byte) *coverageFormat2 {
+	layoutCoverageFormat2Parses.Add(1)
 	if len(data) < 4 {
 		return nil
 	}
@@ -444,6 +453,7 @@ type classDefRange struct {
 }
 
 func parseClassDefFormat2(data []byte) *classDefFormat2 {
+	layoutClassDefFormat2Parses.Add(1)
 	if len(data) < 4 {
 		return nil
 	}

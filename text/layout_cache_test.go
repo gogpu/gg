@@ -3,6 +3,7 @@ package text
 import (
 	"encoding/binary"
 	"os"
+	"sort"
 	"testing"
 )
 
@@ -123,6 +124,157 @@ func TestSingleSubstDoesNotReparseCoverage(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("apply allocs = %v, want 0", allocs)
+	}
+}
+
+func putU32(b []byte, v uint32) []byte {
+	var tmp [4]byte
+	binary.BigEndian.PutUint32(tmp[:], v)
+	return append(b, tmp[:]...)
+}
+
+func buildSFNT(tables map[string][]byte) []byte {
+	tags := make([]string, 0, len(tables))
+	for tag := range tables {
+		tags = append(tags, tag)
+	}
+	sort.Strings(tags)
+	n := len(tags)
+	header := 12 + 16*n
+	var body []byte
+	offsets := make([]int, n)
+	for i, tag := range tags {
+		offsets[i] = header + len(body)
+		body = append(body, tables[tag]...)
+		for len(body)%4 != 0 {
+			body = append(body, 0)
+		}
+	}
+	out := putU32(nil, 0x00010000)
+	out = putU16(out, uint16(n))
+	out = putU16(out, 0)
+	out = putU16(out, 0)
+	out = putU16(out, 0)
+	for i, tag := range tags {
+		out = append(out, tag...)
+		out = putU32(out, 0)
+		out = putU32(out, uint32(offsets[i]))
+		out = putU32(out, uint32(len(tables[tag])))
+	}
+	return append(out, body...)
+}
+
+func latinACmap() []byte {
+	sub := make([]byte, 32)
+	binary.BigEndian.PutUint16(sub[0:2], 4)
+	binary.BigEndian.PutUint16(sub[2:4], 32)
+	binary.BigEndian.PutUint16(sub[6:8], 4) // segCountX2
+	binary.BigEndian.PutUint16(sub[14:16], 0x41)
+	binary.BigEndian.PutUint16(sub[16:18], 0xFFFF)
+	binary.BigEndian.PutUint16(sub[20:22], 0x41)
+	binary.BigEndian.PutUint16(sub[22:24], 0xFFFF)
+	var deltaA int16 = 5 - 0x41
+	binary.BigEndian.PutUint16(sub[24:26], uint16(deltaA))
+	binary.BigEndian.PutUint16(sub[26:28], 1)
+	cmap := make([]byte, 12+len(sub))
+	binary.BigEndian.PutUint16(cmap[2:4], 1)
+	binary.BigEndian.PutUint16(cmap[4:6], 3) // Windows
+	binary.BigEndian.PutUint16(cmap[6:8], 1) // Unicode BMP
+	binary.BigEndian.PutUint32(cmap[8:12], 12)
+	copy(cmap[12:], sub)
+	return cmap
+}
+
+func gposClassKern(subtable []byte) []byte {
+	// Script 'latn' → default LangSys → feature 'kern' → lookup type 2.
+	var b []byte
+	b = putU16(b, 1) // major
+	b = putU16(b, 0) // minor
+	b = putU16(b, 0) // scriptList, patched
+	b = putU16(b, 0) // featureList, patched
+	b = putU16(b, 0) // lookupList, patched
+
+	scriptList := len(b)
+	b = putU16(b, 1)
+	b = append(b, 'l', 'a', 't', 'n')
+	b = putU16(b, 8) // Script at scriptList+8
+	b = putU16(b, 4) // default LangSys
+	b = putU16(b, 0) // no extra languages
+	b = putU16(b, 0) // lookupOrder
+	b = putU16(b, 0xFFFF)
+	b = putU16(b, 1)
+	b = putU16(b, 0) // feature index 0
+
+	featureList := len(b)
+	b = putU16(b, 1)
+	b = append(b, 'k', 'e', 'r', 'n')
+	b = putU16(b, 8)
+	b = putU16(b, 0) // featureParams
+	b = putU16(b, 1)
+	b = putU16(b, 0) // lookup index 0
+
+	lookupList := len(b)
+	b = putU16(b, 1)
+	b = putU16(b, 4) // Lookup at lookupList+4
+	b = putU16(b, 2) // pair positioning
+	b = putU16(b, 0) // flag
+	b = putU16(b, 1) // one subtable
+	b = putU16(b, 8) // subtable at lookup+8
+	b = append(b, subtable...)
+
+	binary.BigEndian.PutUint16(b[4:6], uint16(scriptList))
+	binary.BigEndian.PutUint16(b[6:8], uint16(featureList))
+	binary.BigEndian.PutUint16(b[8:10], uint16(lookupList))
+	return b
+}
+
+func classKernFont() []byte {
+	head := make([]byte, 20)
+	binary.BigEndian.PutUint16(head[18:20], 1024)
+	maxp := make([]byte, 6)
+	binary.BigEndian.PutUint16(maxp[4:6], 8)
+	hhea := make([]byte, 36)
+	binary.BigEndian.PutUint16(hhea[34:36], 1)
+	hmtx := putU16(putU16(nil, 512), 0)
+	return buildSFNT(map[string][]byte{
+		"head": head,
+		"maxp": maxp,
+		"cmap": latinACmap(),
+		"hhea": hhea,
+		"hmtx": hmtx,
+		"GPOS": gposClassKern(syntheticPairPosFormat2()),
+	})
+}
+
+func TestShapeDoesNotReparseClassDefOrCoverage(t *testing.T) {
+	source, err := NewFontSource(classKernFont(), WithParser("own"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	shaper := NewOwnShaper()
+	face := source.Face(16)
+
+	layoutClassDefFormat2Parses.Store(0)
+	layoutCoverageFormat2Parses.Store(0)
+	first := shaper.Shape("AA", face)
+	if layoutClassDefFormat2Parses.Load() == 0 || layoutCoverageFormat2Parses.Load() == 0 {
+		t.Fatalf("first shape parsed classdef=%d coverage=%d, want both",
+			layoutClassDefFormat2Parses.Load(), layoutCoverageFormat2Parses.Load())
+	}
+	if len(first) != 2 || first[0].XAdvance >= first[1].XAdvance {
+		t.Fatalf("kerned advances = %+v", first)
+	}
+
+	layoutClassDefFormat2Parses.Store(0)
+	layoutCoverageFormat2Parses.Store(0)
+	second := shaper.Shape("AA", face)
+	if layoutClassDefFormat2Parses.Load() != 0 || layoutCoverageFormat2Parses.Load() != 0 {
+		t.Fatalf("second shape parsed classdef=%d coverage=%d",
+			layoutClassDefFormat2Parses.Load(), layoutCoverageFormat2Parses.Load())
+	}
+	if len(second) != 2 || second[0].GID != first[0].GID || second[0].XAdvance != first[0].XAdvance {
+		t.Fatalf("second = %+v, first = %+v", second, first)
 	}
 }
 
