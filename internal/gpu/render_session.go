@@ -240,15 +240,29 @@ type GPURenderSession struct {
 	sdfVertexStaging    []byte
 	convexVertexStaging []byte
 
-	// In-flight command buffers from the previous frame. Freed at the
-	// start of the next frame, when VSync guarantees the GPU is done.
+	// prevCmdBufs tracks in-flight command buffers from the previous frame,
+	// freed at the start of the next frame (or by the completion-gated drain).
 	// A slice is used instead of a single pointer because multiple
 	// FlushGPUWithView calls per frame (e.g., render to offscreen then
 	// composite to swapchain) each produce a separate command buffer.
 	// Freeing a command buffer while the GPU is still executing it causes
 	// vkResetCommandPool on an in-flight pool — undefined behavior that
 	// manifests as trail artifacts (stale MSAA resolve content).
-	prevCmdBufs []*wgpu.CommandBuffer
+	//
+	// Each entry carries its own queue submission index (returned by
+	// Queue.Submit) so completed submissions can be identified by comparing
+	// against Queue.Poll() without waiting for the whole queue (WaitIdle).
+	// The pair lives in one struct so a compaction or resize path cannot drop
+	// the command buffer while leaving its index behind (the two parallel
+	// slices this replaced could drift apart).
+	prevCmdBufs []pendingCmdBuf
+
+	// waitIdle waits for all prior GPU submissions to complete. It is a field
+	// rather than a direct s.device.WaitIdle call so tests can inject a
+	// failure and prove the drain error paths retain resources: freeing a
+	// command buffer or destroying textures without confirmed completion can
+	// reset a still-executing pool (wgpu FreeCommandBuffer contract).
+	waitIdle func() error
 
 	// frameRendered tracks whether at least one render pass has been
 	// submitted to the surface in the current frame. When true, subsequent
@@ -290,6 +304,15 @@ type GPURenderSession struct {
 	clipPoolUsed    int // number of pool entries used in current frame
 }
 
+// pendingCmdBuf pairs a submitted command buffer with its queue submission
+// index. Keeping the pair in one struct prevents the command-buffer list and
+// the index list from drifting apart during compaction or a render-target
+// resize (previously two parallel slices that a [:0] reslice could desynchronize).
+type pendingCmdBuf struct {
+	cb     *wgpu.CommandBuffer
+	subIdx uint64
+}
+
 // NewGPURenderSession creates a new render session with the given device,
 // queue, and MSAA sample count. Textures and pipelines are not allocated
 // until RenderFrame is called.
@@ -299,6 +322,7 @@ func NewGPURenderSession(device *wgpu.Device, queue *wgpu.Queue, sampleCount uin
 		queue:       queue,
 		sampleCount: sampleCount,
 		antiAlias:   true,
+		waitIdle:    device.WaitIdle,
 	}
 }
 
@@ -327,14 +351,14 @@ func (s *GPURenderSession) SetSurfaceTarget(view *wgpu.TextureView, width, heigh
 	if modeChanged || sizeChanged {
 		// Drain the GPU before destroying textures — an in-flight command
 		// buffer may still reference framebuffers built from these views.
+		// A failed wait does not establish GPU completion, so neither the
+		// pending command buffers nor the textures may be released here:
+		// keep the previous target state and let the next call retry.
 		if len(s.prevCmdBufs) > 0 {
-			s.drainQueue()
-			for _, cb := range s.prevCmdBufs {
-				if cb != nil {
-					s.device.FreeCommandBuffer(cb)
-				}
+			if err := s.drainQueue(); err != nil {
+				return
 			}
-			s.prevCmdBufs = s.prevCmdBufs[:0]
+			s.drainCompletedAll()
 		}
 		s.releaseSurfaceCompositeBinding()
 		s.textures.destroyTextures()
@@ -381,12 +405,7 @@ func (s *GPURenderSession) BeginFrame() {
 	// flush begins. Freeing them mid-frame would vkResetCommandPool on an
 	// in-flight pool, causing undefined behavior (trail artifacts from
 	// incomplete MSAA resolve).
-	for _, cb := range s.prevCmdBufs {
-		if cb != nil {
-			s.device.FreeCommandBuffer(cb)
-		}
-	}
-	s.prevCmdBufs = s.prevCmdBufs[:0]
+	s.drainCompleted()
 
 	// ADR-056: release resources deferred from shared-encoder frames.
 	// By frame boundary, gogpu has submitted the shared encoder and VSync
@@ -395,6 +414,7 @@ func (s *GPURenderSession) BeginFrame() {
 	for _, dcr := range s.pendingDepthClipRelease {
 		dcr.Release()
 	}
+	clear(s.pendingDepthClipRelease)
 	s.pendingDepthClipRelease = s.pendingDepthClipRelease[:0]
 
 	s.frameRendered = false
@@ -499,16 +519,16 @@ func (s *GPURenderSession) ensureTexturesForView(activeView *wgpu.TextureView, w
 	// If dimensions are changing and there are in-flight command buffers
 	// from earlier flushes in this frame, drain the GPU before destroying
 	// the old textures. Without this, the earlier flush's render pass
-	// would reference destroyed MSAA textures.
+	// would reference destroyed MSAA textures. A failed wait does not
+	// establish completion, so the resize is refused instead of freeing the
+	// buffers and textures anyway; the pending entries stay tracked for the
+	// next attempt.
 	if s.textures.msaaTex != nil && (s.textures.width != w || s.textures.height != h) {
 		if len(s.prevCmdBufs) > 0 {
-			s.drainQueue()
-			for _, cb := range s.prevCmdBufs {
-				if cb != nil {
-					s.device.FreeCommandBuffer(cb)
-				}
+			if err := s.drainQueue(); err != nil {
+				return fmt.Errorf("wait for GPU before texture resize: %w", err)
 			}
-			s.prevCmdBufs = s.prevCmdBufs[:0]
+			s.drainCompletedAll()
 		}
 	}
 	if texturesChanging {
@@ -1053,14 +1073,17 @@ func (s *GPURenderSession) Size() (uint32, uint32) {
 func (s *GPURenderSession) Destroy() {
 	// Drain the GPU queue before freeing any in-flight resources.
 	// WaitIdle guarantees all prior submissions are complete (FIFO queue).
+	// If the wait fails, completion is NOT established: keep the pending
+	// command buffers and the textures they may reference rather than
+	// resetting a possibly in-flight pool (FreeCommandBuffer's contract
+	// requires GPU completion). Destroy is retryable — a later call with a
+	// successful wait finishes the teardown; otherwise the device owner
+	// releases what remains with the device.
 	if len(s.prevCmdBufs) > 0 {
-		s.drainQueue()
-		for _, cb := range s.prevCmdBufs {
-			if cb != nil {
-				s.device.FreeCommandBuffer(cb)
-			}
+		if err := s.drainQueue(); err != nil {
+			return
 		}
-		s.prevCmdBufs = s.prevCmdBufs[:0]
+		s.drainCompletedAll()
 	}
 	s.destroyPersistentBuffers()
 	s.textures.destroyTextures()
@@ -1073,10 +1096,72 @@ func (s *GPURenderSession) Destroy() {
 
 // drainQueue waits for all prior GPU submissions to complete.
 // Since the GPU queue is FIFO, WaitIdle guarantees all prior submissions are done.
-func (s *GPURenderSession) drainQueue() {
-	if err := s.device.WaitIdle(); err != nil {
-		slogger().Warn("WaitIdle failed during queue drain", "err", err)
+// Only call this on paths that genuinely need an idle GPU (resource
+// destruction on resize/close); per-frame free relies on drainCompleted.
+//
+// A non-nil error means completion was NOT confirmed: the caller must not free
+// command buffers or destroy textures on that path (FreeCommandBuffer requires
+// GPU completion), and the pending entries stay tracked for a later retry.
+func (s *GPURenderSession) drainQueue() error {
+	if err := s.waitIdle(); err != nil {
+		slogger().Warn("WaitIdle failed; keeping pending command buffers and textures", "err", err)
+		return err
 	}
+	return nil
+}
+
+// drainCompleted frees command buffers whose queue submission the GPU has
+// finished executing, without waiting for the queue to drain. Completion is
+// owned by the HAL queue's completion handlers (Queue.Poll), so this never
+// releases a command buffer whose work is still in flight; entries still in
+// flight are revisited on the next call. Clearing the backing array
+// (clear(s.prevCmdBufs[keep:])) drops Go pointers otherwise kept alive behind
+// the logical length.
+func (s *GPURenderSession) drainCompleted() {
+	if !queuePollReportsCompletion {
+		// The Rust and browser bindings do not expose per-submission
+		// completion on the queue (Queue.Poll returns 0 there), so a
+		// Poll-gated drain would never advance and prevCmdBufs would grow one
+		// entry per flush. Fall back to the frame-boundary free-all those
+		// backends had before completion gating; FreeCommandBuffer is a no-op
+		// in both bindings, so only the Go wrappers are dropped.
+		s.drainCompletedAll()
+		return
+	}
+	completed := s.queue.Poll()
+	keep := 0
+	for i := range s.prevCmdBufs {
+		entry := s.prevCmdBufs[i]
+		if entry.cb != nil && entry.subIdx <= completed {
+			s.device.FreeCommandBuffer(entry.cb)
+			continue
+		}
+		if i != keep {
+			s.prevCmdBufs[keep] = entry
+		}
+		keep++
+	}
+	clear(s.prevCmdBufs[keep:])
+	s.prevCmdBufs = s.prevCmdBufs[:keep]
+}
+
+// drainCompletedAll frees every pending command buffer regardless of GPU
+// completion. Callers must have established that the queue is idle (typically
+// right after drainQueue) or be in teardown.
+func (s *GPURenderSession) drainCompletedAll() {
+	for i := range s.prevCmdBufs {
+		if cb := s.prevCmdBufs[i].cb; cb != nil {
+			s.device.FreeCommandBuffer(cb)
+		}
+	}
+	clear(s.prevCmdBufs)
+	s.prevCmdBufs = s.prevCmdBufs[:0]
+}
+
+// trackSubmittedCommandBuffer records a submitted command buffer together
+// with its queue submission index for later completion-gated release.
+func (s *GPURenderSession) trackSubmittedCommandBuffer(cmdBuf *wgpu.CommandBuffer, subIdx uint64) {
+	s.prevCmdBufs = append(s.prevCmdBufs, pendingCmdBuf{cb: cmdBuf, subIdx: subIdx})
 }
 
 func (s *GPURenderSession) destroyPersistentBuffers() { //nolint:gocyclo,cyclop,funlen,gocognit // sequential resource cleanup across 6 tiers
@@ -2845,7 +2930,8 @@ func (s *GPURenderSession) encodeSubmitSurface(
 	// manifests as trail artifacts from incomplete MSAA resolve).
 	// All command buffers are freed at the start of the NEXT frame
 	// (BeginFrame) when VSync guarantees the GPU is done.
-	if _, err := s.queue.Submit(cmdBuf); err != nil {
+	subIdx, err := s.queue.Submit(cmdBuf)
+	if err != nil {
 		// BUG-GG-ENCODER-LIFECYCLE-001: free the command buffer that was not
 		// submitted. Without this, the Vulkan command pool entry leaks.
 		s.device.FreeCommandBuffer(cmdBuf)
@@ -2853,7 +2939,7 @@ func (s *GPURenderSession) encodeSubmitSurface(
 	}
 
 	// Keep reference so next frame can free it after GPU is done.
-	s.prevCmdBufs = append(s.prevCmdBufs, cmdBuf)
+	s.trackSubmittedCommandBuffer(cmdBuf, subIdx)
 
 	// Mark that at least one render pass has been submitted this frame.
 	// Subsequent mid-frame MSAA flushes use the composition path to preserve it.
@@ -3238,11 +3324,12 @@ func (s *GPURenderSession) encodeBlitOnlyPass(
 	encoderConsumed = true
 
 	// Do NOT free previous command buffers mid-frame — see encodeSubmitSurface.
-	if _, submitErr := s.queue.Submit(cmdBuf); submitErr != nil {
+	subIdx, submitErr := s.queue.Submit(cmdBuf)
+	if submitErr != nil {
 		s.device.FreeCommandBuffer(cmdBuf)
 		return fmt.Errorf("submit blit: %w", submitErr)
 	}
-	s.prevCmdBufs = append(s.prevCmdBufs, cmdBuf)
+	s.trackSubmittedCommandBuffer(cmdBuf, subIdx)
 	s.frameRendered = true
 	s.lastView = view
 
@@ -3440,7 +3527,8 @@ func (s *GPURenderSession) encodeSubmitSurfaceGrouped(
 	encoderConsumed = true
 
 	// Do NOT free previous command buffers mid-frame — see encodeSubmitSurface.
-	if _, err := s.queue.Submit(cmdBuf); err != nil {
+	subIdx, err := s.queue.Submit(cmdBuf)
+	if err != nil {
 		// BUG-GG-ENCODER-LIFECYCLE-001: free the command buffer that was not
 		// submitted. Without this, the Vulkan command pool entry leaks.
 		s.device.FreeCommandBuffer(cmdBuf)
@@ -3448,7 +3536,7 @@ func (s *GPURenderSession) encodeSubmitSurfaceGrouped(
 	}
 
 	// Keep reference so next frame can free it after GPU is done.
-	s.prevCmdBufs = append(s.prevCmdBufs, cmdBuf)
+	s.trackSubmittedCommandBuffer(cmdBuf, subIdx)
 
 	return nil
 }
