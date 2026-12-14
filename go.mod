@@ -6,7 +6,7 @@ require (
 	github.com/gogpu/gpucontext v0.32.2
 	github.com/gogpu/gputypes v0.9.3
 	github.com/gogpu/naga v0.22.9
-	github.com/gogpu/wgpu v0.35.8
+	github.com/gogpu/wgpu v0.35.9
 	golang.org/x/image v0.45.0
 	golang.org/x/text v0.41.0
 )
