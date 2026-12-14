@@ -577,6 +577,8 @@ func (e *GlyphMaskEngine) layoutGlyphs(
 ) GlyphMaskBatch {
 	var quads []GlyphMaskQuad
 	var batchIsLCD bool
+	var firstPage, currentPage int
+	var pageChanges []glyphPageChange
 
 	// ADR-054: compute variation hash for cache key differentiation.
 	varHash := text.VariationHash(variations)
@@ -663,6 +665,13 @@ func (e *GlyphMaskEngine) layoutGlyphs(
 			batchIsLCD = true
 		}
 
+		if len(quads) == 0 {
+			firstPage = region.AtlasIndex
+		} else if currentPage != region.AtlasIndex {
+			pageChanges = append(pageChanges, glyphPageChange{len(quads), region.AtlasIndex})
+		}
+		currentPage = region.AtlasIndex
+
 		quads = append(quads, GlyphMaskQuad{
 			X0: qx0, Y0: qy0,
 			X1: qx1, Y1: qy1,
@@ -690,7 +699,8 @@ func (e *GlyphMaskEngine) layoutGlyphs(
 		IsLCD:          batchIsLCD,
 		AtlasWidth:     atlasSize,
 		AtlasHeight:    atlasSize,
-		AtlasPageIndex: 0, // Currently single page support (first page).
+		AtlasPageIndex: firstPage,
+		pageChanges:    pageChanges,
 	}
 }
 

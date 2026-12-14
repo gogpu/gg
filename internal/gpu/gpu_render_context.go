@@ -506,6 +506,21 @@ func (rc *GPURenderContext) QueueGPUTextureDraw(target gg.GPURenderTarget, view 
 // properties (transform, color, LCD mode, atlas page) are coalesced into a
 // single batch to minimize GPU draw calls (ADR-031).
 func (rc *GPURenderContext) QueueGlyphMask(target gg.GPURenderTarget, batch GlyphMaskBatch) {
+	// Submit contiguous runs in paint order. Each draw binds one R8 texture.
+	quads, changes := batch.Quads, batch.pageChanges
+	batch.pageChanges = nil
+	start := 0
+	for _, change := range changes {
+		// Coalescing may append to this slice. Protect the following run.
+		batch.Quads = quads[start:change.quadIndex:change.quadIndex]
+		rc.queueGlyphMaskPage(target, batch)
+		start, batch.AtlasPageIndex = change.quadIndex, change.page
+	}
+	batch.Quads = quads[start:]
+	rc.queueGlyphMaskPage(target, batch)
+}
+
+func (rc *GPURenderContext) queueGlyphMaskPage(target gg.GPURenderTarget, batch GlyphMaskBatch) {
 	if rc.hasPendingTarget && !sameTarget(&rc.pendingTarget, &target) {
 		if fErr := rc.Flush(rc.pendingTarget); fErr != nil {
 			slogger().Warn("auto-flush failed", "err", fErr)
