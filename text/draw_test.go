@@ -118,6 +118,26 @@ func TestMeasure(t *testing.T) {
 	}
 }
 
+func TestMeasureUsesActiveShaper(t *testing.T) {
+	face := builtinTestFace(t)
+	original := GetShaper()
+	t.Cleanup(func() { SetShaper(original) })
+
+	// The second glyph has a placement offset that must not affect the advance.
+	SetShaper(&mockShaper{glyphs: []ShapedGlyph{
+		{XAdvance: 12.5},
+		{X: 15, XAdvance: 8.25},
+	}})
+
+	w, h := Measure("AB", face)
+	if w != 20.75 {
+		t.Errorf("Measure width = %v, want 20.75", w)
+	}
+	if want := face.Metrics().LineHeight(); h != want {
+		t.Errorf("Measure height = %v, want %v", h, want)
+	}
+}
+
 func TestMeasureEmpty(t *testing.T) {
 	fontPath := testFontPath(t)
 
