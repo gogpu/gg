@@ -53,6 +53,14 @@ func TestGlyphMaskEngineLayoutShapedGlyphsAliasedUsesBinaryCoverage(t *testing.T
 	}
 }
 
+func TestAppendGlyphMaskRunIgnoresEmpty(t *testing.T) {
+	dst := GlyphMaskBatch{Quads: []GlyphMaskQuad{{}}, AtlasPageIndex: 2}
+	appendGlyphMaskRun(&dst, &GlyphMaskBatch{})
+	if len(dst.Quads) != 1 || dst.AtlasPageIndex != 2 {
+		t.Fatalf("empty run changed dst: %+v", dst)
+	}
+}
+
 func TestAppendGlyphMaskRunOffsetsPageChanges(t *testing.T) {
 	dst := GlyphMaskBatch{
 		Quads:          []GlyphMaskQuad{{}, {}},
@@ -83,6 +91,32 @@ func TestAppendGlyphMaskRunOffsetsPageChanges(t *testing.T) {
 	}
 	if dst.AtlasPageIndex != 0 {
 		t.Fatalf("AtlasPageIndex = %d, want 0", dst.AtlasPageIndex)
+	}
+}
+
+func TestLayoutGlyphsRecordsPageChangeInsideTheRun(t *testing.T) {
+	source, err := text.NewFontSource(goregular.TTF)
+	if err != nil {
+		t.Fatalf("NewFontSource: %v", err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+
+	engine := NewGlyphMaskEngine()
+	atlas, err := text.NewGlyphMaskAtlas(text.GlyphMaskAtlasConfig{
+		Size: 64, Padding: 1, MaxAtlases: 4, MaxEntries: 32,
+	})
+	if err != nil {
+		t.Fatalf("NewGlyphMaskAtlas: %v", err)
+	}
+	engine.atlas = atlas
+
+	const size = 56.0
+	batch, err := engine.LayoutText(source.Face(size), "AB", 0, size, gg.RGBA{A: 1}, gg.Identity(), 1)
+	if err != nil {
+		t.Fatalf("LayoutText: %v", err)
+	}
+	if len(batch.Quads) != 2 || batch.AtlasPageIndex != 0 || len(batch.pageChanges) != 1 || batch.pageChanges[0] != (glyphPageChange{quadIndex: 1, page: 1}) {
+		t.Fatalf("quads %d page %d changes %+v", len(batch.Quads), batch.AtlasPageIndex, batch.pageChanges)
 	}
 }
 
