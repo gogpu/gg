@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Dependencies:** wgpu v0.35.9 → v0.35.11 (Metal: the present command buffer is released, fixing the native
+  `MTLCommandBuffer` leak, gogpu/wgpu#519 / #460; software backend: vertex-buffer draws run their fragment
+  shader when the vertex shader writes no `@location` output, and missing vertex components are filled from
+  `(0,0,0,1)`, gogpu/wgpu#517 by @samyfodil); gpucontext v0.32.2 → v0.32.3.
+
 ### Fixed
 
 - **Hairline strokes: closed contours and the implicit origin are snapped correctly** (#578, by @dmitryzhvinklis; fixes #576): snapping a hairline path no longer rebuilds it with inserted `MoveTo` verbs, which at 0.9× scale left the top edge of a regular decagon open and drew a diagonal through its center. `snapHairlineCoords` now snaps axis-aligned edges in a copy of the coordinates, classifying each edge from the original coordinates; `Close` returns to the snapped subpath start; and a path that starts with `LineTo` gets an explicit `MoveTo(0,0)` so its implicit origin is snapped too.
