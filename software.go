@@ -1251,6 +1251,15 @@ func (r *SoftwareRenderer) strokeHairline(pixmap *Pixmap, p *Path, paint *Paint,
 		hairlinePaint.stroke.isSolid = paint.stroke.isSolid
 	}
 
+	// The stroke expander starts a leading LineTo at (0, 0). Give that
+	// implicit vertex a coordinate pair so both LineTo and Close can snap it.
+	if verbs := p.Verbs(); len(verbs) > 0 && verbs[0] == LineTo {
+		explicit := NewPath()
+		explicit.MoveTo(0, 0)
+		explicit.Append(p)
+		p = explicit
+	}
+
 	// Snap line segments to pixel centers for maximum coverage.
 	// A horizontal line at y=50.3 straddles rows 50 and 51 after 1px expansion.
 	// Snapping to y=50.5 aligns the stroke to exactly one pixel row.

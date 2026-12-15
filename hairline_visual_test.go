@@ -256,3 +256,31 @@ func TestSnapHairlineCoordsSubpaths(t *testing.T) {
 		t.Error("snapping modified the input path")
 	}
 }
+
+// A leading LineTo starts at (0, 0) in the stroke expander. Snapping the
+// closing edge must give the same pixels as an explicit MoveTo(0, 0).
+func TestHairlineImplicitOrigin(t *testing.T) {
+	draw := func(explicit bool, end Point) []byte {
+		dc := NewContext(24, 24)
+		defer func() { _ = dc.Close() }()
+		dc.ClearWithColor(White)
+		dc.SetRGB(0, 0, 0)
+		dc.SetLineWidth(0.75)
+		if explicit {
+			dc.MoveTo(0, 0)
+		}
+		dc.LineTo(16, 16)
+		dc.LineTo(end.X, end.Y)
+		dc.ClosePath()
+		if err := dc.Stroke(); err != nil {
+			t.Fatal(err)
+		}
+		return dc.pixmap.Data()
+	}
+
+	for _, end := range []Point{Pt(0, 16), Pt(16, 0)} {
+		if !slices.Equal(draw(false, end), draw(true, end)) {
+			t.Errorf("closing edge from %v to the origin differs without MoveTo", end)
+		}
+	}
+}
