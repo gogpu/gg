@@ -5,7 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.52.11] - 2026-12-15
+
+### Changed
+
+- **Dependencies:** wgpu v0.35.9 → v0.35.11 (Metal: the present command buffer is released, fixing the native
+  `MTLCommandBuffer` leak, gogpu/wgpu#519 / #460; software backend: vertex-buffer draws run their fragment
+  shader when the vertex shader writes no `@location` output, and missing vertex components are filled from
+  `(0,0,0,1)`, gogpu/wgpu#517 by @samyfodil); gpucontext v0.32.2 → v0.32.3.
+
+### Fixed
+
+- **Hairline strokes: closed contours and the implicit origin are snapped correctly** (#578, by @dmitryzhvinklis; fixes #576): snapping a hairline path no longer rebuilds it with inserted `MoveTo` verbs, which at 0.9× scale left the top edge of a regular decagon open and drew a diagonal through its center. `snapHairlineCoords` now snaps axis-aligned edges in a copy of the coordinates, classifying each edge from the original coordinates; `Close` returns to the snapped subpath start; and a path that starts with `LineTo` gets an explicit `MoveTo(0,0)` so its implicit origin is snapped too.
+
+## [0.52.10] - 2026-12-15
 
 ### Changed
 
@@ -17,7 +30,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `stable` alias alongside a `test-minimum` job on the go line, and a `readme-parity` job keeps the README
   requirements line in sync with `go.mod`. PATCH-level: a go-line raise is not a version event of its own.
 - **Dependencies:** wgpu v0.35.8 → v0.35.9 (DX12: pending `Queue.WriteTexture` staging writes whose staging
-  offset was not a multiple of 512 are no longer silently dropped, #510).
+  offset was not a multiple of 512 are no longer silently dropped, gogpu/wgpu#510).
+
+### Fixed
+
+- **Session command buffers are freed when their submission completes** (#545, by @arturonaredo): a desktop app
+  rendering constant-size offscreen boundaries through `FlushGPUWithView` grew one command buffer and scope state
+  per flush, unbounded. `GPURenderSession` kept every submitted command buffer in `prevCmdBufs` and freed them
+  only when the surface target changed, re-slicing with `prevCmdBufs[:0]` — which left the backing-array pointers
+  for the GC to scan. Each command buffer is now tracked with its queue submission index in one `pendingCmdBuf`
+  slice, `drainCompleted` frees only the entries `Queue.Poll` reports complete and clears the backing array, and
+  the Rust and browser bindings keep the frame-boundary free-all (their `Poll` returns 0 and `FreeCommandBuffer`
+  is a no-op). A failed `WaitIdle` no longer frees pending buffers or destroys textures without confirmed
+  completion: the resize path, `SetSurfaceTarget` and `Destroy` retain them, and teardown is retryable.
+- **Gradient fills and strokes stay on the CPU** (#539, by @timzifer): with a GPU accelerator registered, the GPU
+  tiers painted every draw in a single colour — a gradient came out as its first stop. `tryGPUFill` and
+  `tryGPUStroke` now fall back to the CPU when the paint side is not a single colour, and the CPU rasterizer
+  samples the brush per pixel. Solid draws take the GPU path as before.
+- **SVG arcs place their cubic control points correctly** (#572, by @sulaimwn; fixes #567): `ParseSVGPath` put a
+  cubic's control points at 0.388 of the radius instead of about 0.552, so circular arcs rendered with pinched
+  sides. The controls now come from the signed quarter-angle tangent, which puts the midpoint of the curve on the
+  ellipse; on the issue's radius-100 circle the maximum radial error fell from 8.7174 to 0.0273 units.
+- **Software mode clears when switching to a hardware device** (#568, by @janearc): once gg had started on a
+  software adapter, `softwareMode` stayed set, so a later `SetDeviceProvider` with a hardware adapter kept the
+  rasterAtlas strategy and skipped the GPU shape pipelines. The flag is now derived from the incoming adapter and
+  assigned when the device switch succeeds.
+
+### Performance
+
+- **CPU glyph masks are cached per font** (#543, by @timzifer): `text.Draw` and `text.DrawAliased` rasterized
+  every glyph on every call. Each parsed font now keeps its immutable CPU masks, keyed by glyph ID, size, exact
+  subpixel offsets, hinting and coverage mode — bounded at 8192 entries and 4 MiB per font with LRU eviction,
+  masks over 64 KiB not cached, misses rasterized outside the lock, and released by `FontSource.Close`.
+- **Rasterizer paths with many active edges are faster** (#542, by @timzifer): alpha runs are written directly
+  from coverage, crossing checks on large edge tables sort top-X values instead of comparing every pair, and the
+  active edge table stays ordered between scanlines. `BenchmarkStrokeLongPolyline` 390 → 57 ms; `StrokeHatch`
+  57.5 → 7.4 ms (band 24 px) and 336 → 22.9 ms (band 120 px).
+- **Clip coverage masks are cached per clip state** (#516, by @kivutar): `applyClipToPaint` re-rasterized the
+  whole non-rectangular clip mask on every fill. Each non-rectangular clip-stack state now builds its immutable
+  mask once — shared by unchanged clones and restored on `Pop`. A 40-fill rounded-window repaint at 1.333x drops
+  from ~1.13 s to ~122 ms (~9.2x) and from ~44.6 MB to ~1.17 MB allocated per repaint.
 
 ## [0.52.9] - 2026-12-03
 

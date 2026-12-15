@@ -125,7 +125,7 @@ func main() {
 		app.RequestRedraw()
 	})
 
-	app.EventSource().OnKeyPress(func(_ gpucontext.Key, _ gpucontext.Modifiers) {})
+	app.EventSource().OnKeyPress(func(_ gpucontext.KeyEvent) {})
 
 	app.OnClose(func() {
 		if animToken != nil {
