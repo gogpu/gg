@@ -15,22 +15,20 @@ func covFormat1(glyphs ...uint16) []byte {
 }
 
 func singlePosSubtable() []byte {
-	b := make([]byte, 6)
-	binary.BigEndian.PutUint16(b[0:2], 1)
 	cov := covFormat1(1)
-	off := len(b)
-	b = append(b, cov...)
-	binary.BigEndian.PutUint16(b[2:4], uint16(off))
+	b := make([]byte, 6+len(cov))
+	binary.BigEndian.PutUint16(b[0:2], 1)
+	binary.BigEndian.PutUint16(b[2:4], 6)
+	copy(b[6:], cov)
 	return b
 }
 
 func pairPosFormat1Subtable() []byte {
-	b := make([]byte, 10)
-	binary.BigEndian.PutUint16(b[0:2], 1)
 	cov := covFormat1(1)
-	off := len(b)
-	b = append(b, cov...)
-	binary.BigEndian.PutUint16(b[2:4], uint16(off))
+	b := make([]byte, 10+len(cov))
+	binary.BigEndian.PutUint16(b[0:2], 1)
+	binary.BigEndian.PutUint16(b[2:4], 10)
+	copy(b[10:], cov)
 	return b
 }
 
@@ -103,9 +101,8 @@ func TestPrepareLayoutSkipsBrokenTables(t *testing.T) {
 		t.Fatal("pair pos format 2 with offsets past the table accepted")
 	}
 	// Offsets land on a two-byte tail, which is too short to be a Coverage or ClassDef.
-	unparsed := make([]byte, 16, 18)
+	unparsed := make([]byte, 18)
 	binary.BigEndian.PutUint16(unparsed[0:2], 2)
-	unparsed = append(unparsed, 0, 0)
 	binary.BigEndian.PutUint16(unparsed[2:4], 16)
 	binary.BigEndian.PutUint16(unparsed[8:10], 16)
 	binary.BigEndian.PutUint16(unparsed[10:12], 16)
