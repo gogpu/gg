@@ -224,7 +224,9 @@ func unwrapOTExtension(data []byte) (lookupType uint16, inner []byte, ok bool) {
 	}
 	lookupType = binary.BigEndian.Uint16(data[2:4])
 	extOffset := binary.BigEndian.Uint32(data[4:8])
-	if int(extOffset) >= len(data) {
+	// Compare as uint32. int(extOffset) wraps negative on a 32-bit target
+	// when the offset is >= 2^31, and the slice below would then panic.
+	if extOffset >= uint32(len(data)) {
 		return 0, nil, false
 	}
 	return lookupType, data[extOffset:], true

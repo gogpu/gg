@@ -42,6 +42,12 @@ func TestPrepareLayoutSkipsBrokenTables(t *testing.T) {
 	if _, _, ok := unwrapOTExtension([]byte{0, 1, 0, 1, 0, 0, 0, 9}); ok {
 		t.Fatal("extension offset past the table accepted")
 	}
+	// 2^31 must be rejected as an unsigned offset. On a 32-bit target the old
+	// int() conversion wraps negative and the comparison would accept it.
+	high := []byte{0, 1, 0, 1, 0x80, 0, 0, 0}
+	if _, _, ok := unwrapOTExtension(high); ok {
+		t.Fatal("extension offset 2^31 accepted")
+	}
 
 	if ready := prepareGPOSLookup(&otLookup{lookupType: 9, subtables: [][]byte{{0, 2}}}); len(ready) != 0 {
 		t.Fatalf("broken GPOS extension kept %d subtables", len(ready))
