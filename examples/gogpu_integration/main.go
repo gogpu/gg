@@ -142,8 +142,8 @@ func main() {
 	})
 
 	// Space toggles animation pause/resume — demonstrates three-state model.
-	app.EventSource().OnKeyPress(func(key gpucontext.Key, _ gpucontext.Modifiers) {
-		if key != gpucontext.KeySpace {
+	app.EventSource().OnKeyPress(func(ev gpucontext.KeyEvent) {
+		if ev.Key != gpucontext.KeySpace {
 			return
 		}
 		paused = !paused

@@ -133,7 +133,7 @@ func main() {
 		}
 	})
 
-	app.EventSource().OnKeyPress(func(_ gpucontext.Key, _ gpucontext.Modifiers) {})
+	app.EventSource().OnKeyPress(func(_ gpucontext.KeyEvent) {})
 	app.OnClose(func() {
 		if animToken != nil {
 			animToken.Stop()
