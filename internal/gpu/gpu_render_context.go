@@ -1097,7 +1097,8 @@ func (rc *GPURenderContext) Flush(target gg.GPURenderTarget) error { //nolint:cy
 	// Propagate glyph mask atlas page views for offscreen sessions.
 	// Same pattern as MSDF atlas — engine is shared, views must reach each session.
 	if len(allGlyphMaskBatches) > 0 && glyphEng != nil {
-		for i, batch := range allGlyphMaskBatches {
+		for i := range allGlyphMaskBatches {
+			batch := &allGlyphMaskBatches[i]
 			view := glyphEng.PageTextureView(batch.AtlasPageIndex)
 			if view != nil {
 				rc.session.SetGlyphMaskAtlasView(i, view, batch.IsLCD)
@@ -1858,7 +1859,8 @@ func (rc *GPURenderContext) syncGlyphMaskAtlases(batches []GlyphMaskBatch) error
 		return err
 	}
 
-	for i, batch := range batches {
+	for i := range batches {
+		batch := &batches[i]
 		view := s.glyphMaskEngine.PageTextureView(batch.AtlasPageIndex)
 		if view == nil {
 			slogger().Warn("glyph mask atlas page not synced — text skipped",

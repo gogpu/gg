@@ -2489,7 +2489,8 @@ func (s *GPURenderSession) buildGlyphMaskDrawCalls(batches []GlyphMaskBatch, vie
 		D: 0, E: -2.0 / vh, F: 1.0,
 	}
 
-	for i, batch := range batches {
+	for i := range batches {
+		batch := &batches[i]
 		nQuads := len(batch.Quads)
 		if nQuads == 0 {
 			continue
@@ -2499,9 +2500,7 @@ func (s *GPURenderSession) buildGlyphMaskDrawCalls(batches []GlyphMaskBatch, vie
 		finalTransform := ortho.Multiply(batch.Transform)
 
 		if os.Getenv("GOGPU_TEXT_DEBUG") != "" {
-			bi := i
-			b := batch // capture
-			glyphMaskDebugLog(viewportW, viewportH, bi, b)
+			glyphMaskDebugLog(viewportW, viewportH, i, *batch)
 		}
 
 		// Write uniform data for this batch.
@@ -3086,14 +3085,16 @@ func (s *GPURenderSession) sliceGlyphMaskResources(
 	batchStart, batchCount int,
 ) *glyphMaskFrameResources {
 	dcStart := 0
-	for _, b := range allBatches[:batchStart] {
-		if len(b.Quads) > 0 {
+	prefix := allBatches[:batchStart]
+	for i := range prefix {
+		if len(prefix[i].Quads) > 0 {
 			dcStart++
 		}
 	}
 	dcCount := 0
-	for _, b := range allBatches[batchStart : batchStart+batchCount] {
-		if len(b.Quads) > 0 {
+	window := allBatches[batchStart : batchStart+batchCount]
+	for i := range window {
+		if len(window[i].Quads) > 0 {
 			dcCount++
 		}
 	}
