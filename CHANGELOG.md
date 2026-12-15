@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Hairline strokes: closed contours and the implicit origin are snapped correctly** (#578, by @dmitryzhvinklis; fixes #576): snapping a hairline path no longer rebuilds it with inserted `MoveTo` verbs, which at 0.9× scale left the top edge of a regular decagon open and drew a diagonal through its center. `snapHairlineCoords` now snaps axis-aligned edges in a copy of the coordinates, classifying each edge from the original coordinates; `Close` returns to the snapped subpath start; and a path that starts with `LineTo` gets an explicit `MoveTo(0,0)` so its implicit origin is snapped too.
+
 ## [0.52.10] - 2026-12-15
 
 ### Changed
