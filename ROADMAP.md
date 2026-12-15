@@ -19,9 +19,11 @@
 
 ---
 
-## Current State: v0.52.10
+## Current State: v0.52.11
 
 ✅ **Production-ready** with GPU-accelerated rendering:
+- **wgpu v0.35.11** — wgpu v0.35.9 → v0.35.11 (Metal: the present command buffer is released, fixing the native `MTLCommandBuffer` leak, gogpu/wgpu#519 / #460; software backend: vertex-buffer draws run their fragment shader when the vertex shader writes no `@location` output, and missing vertex components are filled from `(0,0,0,1)`, gogpu/wgpu#517 by @samyfodil); gpucontext v0.32.2 → v0.32.3
+- **Hairline stroke snapping fixed** (#578, by @dmitryzhvinklis; fixes #576) — closed contours keep their edges when snapped and a path starting with `LineTo` gets its implicit origin snapped too
 - **Go 1.27 floor, wgpu v0.35.9** — `go.mod` `go 1.27.0` (the 14 examples and `tools` too); CI reads the floor from `go.mod` (`test-minimum`, `README parity`), GOTOOLCHAIN local everywhere; dependencies wgpu v0.35.9, naga v0.22.9, gputypes v0.9.3, gpucontext v0.32.2
 - **Command buffers freed on submission completion** (#545, @arturonaredo) — one `pendingCmdBuf` slice pairs each buffer with its queue submission index; `Queue.Poll`-gated release, and a failed `WaitIdle` retains buffers and textures
 - **Gradient fills and strokes stay on the CPU** (#539, @timzifer) — the GPU tiers no longer paint gradients as one flat colour
@@ -126,7 +128,11 @@
 
 ## Current Release
 
-### v0.52.10 — Current
+### v0.52.11 — Current
+- [x] **wgpu v0.35.11** — wgpu v0.35.9 → v0.35.11 (Metal present command-buffer release, gogpu/wgpu#519 / #460; software backend shader fixes, gogpu/wgpu#517 by @samyfodil); gpucontext v0.32.3
+- [x] **Hairline stroke snapping fixed** (#578, by @dmitryzhvinklis; fixes #576) — closed contours and the implicit origin
+
+### v0.52.10 ✅ Released
 - [x] **Go 1.27 floor + wgpu v0.35.9** — `go 1.27.0` in `go.mod`, the examples and `tools`; CI reads the floor from `go.mod`; dependencies wgpu v0.35.9, naga v0.22.9, gputypes v0.9.3, gpucontext v0.32.2
 - [x] **Command buffers freed on submission completion** (#545, @arturonaredo) — `pendingCmdBuf` pairs buffer and submission index; `Queue.Poll`-gated release; failed `WaitIdle` retains buffers and textures
 - [x] **Gradient fills and strokes stay on the CPU** (#539, @timzifer)
