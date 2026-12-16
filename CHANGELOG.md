@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **GPOS and GSUB layout tables are parsed once per font** (#581, by @grant-pairti): `OwnShaper` cached the lookup lists but re-parsed each subtable's Coverage and ClassDef on every `Shape`; they are now prepared when the font's layout tables load, and Extension lookups are unwrapped once. The second `Shape` of `"A"` on Noto Serif drops from 16 to 9 allocations. Stencil-then-cover buffers are also reused across frames instead of recreated per path, growing only when a path no longer fits.
+
+### Fixed
+
+- **Glyph-mask text keeps its atlas pages** (#581, by @grant-pairti): a glyph-mask batch that spanned atlas pages recorded every quad as page 0, so glyphs allocated on a later page sampled the first texture; page changes are now recorded in paint order, merged across multi-face runs, and queued as one draw per contiguous page.
+
 ## [0.52.11] - 2026-12-15
 
 ### Changed
