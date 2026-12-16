@@ -191,12 +191,12 @@ func buildShaperCache(source *FontSource) *ownShaperCache {
 	// Parse hmtx (for advance widths).
 	parseHmtxFromTables(tables, sc)
 
-	// Parse GSUB.
+	// Parse GSUB and GPOS once per font. Coverage and ClassDef live on the
+	// lookup subtables so later Shape calls do not re-parse them.
 	if gsubData, ok := tables["GSUB"]; ok {
 		sc.gsub = parseGSUB(gsubData)
 	}
 
-	// Parse GPOS.
 	if gposData, ok := tables["GPOS"]; ok {
 		sc.gpos = parseGPOS(gposData)
 		sc.hasGPOS = sc.gpos != nil

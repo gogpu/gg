@@ -390,15 +390,7 @@ func (e *GlyphMaskEngine) layoutMultiFaceText(
 			})
 		}
 		batch := e.layoutShapedGlyphsForFace(run.Face, shaped, x, y, color, matrix, deviceScale, run.IsCJK, aliased)
-		if len(batch.Quads) == 0 {
-			continue
-		}
-		if len(result.Quads) == 0 {
-			result = batch
-		} else {
-			result.Quads = append(result.Quads, batch.Quads...)
-			result.IsLCD = result.IsLCD || batch.IsLCD
-		}
+		appendGlyphMaskRun(&result, &batch)
 	}
 	return result
 }
@@ -460,17 +452,42 @@ func (e *GlyphMaskEngine) layoutMultiFaceShapedGlyphs(
 			groupCJK = isCJK
 		}
 		batch := e.layoutShapedGlyphsForFace(owner, group, x, y, color, matrix, deviceScale, groupCJK, aliased)
-		if len(batch.Quads) > 0 {
-			if len(result.Quads) == 0 {
-				result = batch
-			} else {
-				result.Quads = append(result.Quads, batch.Quads...)
-				result.IsLCD = result.IsLCD || batch.IsLCD
-			}
-		}
+		appendGlyphMaskRun(&result, &batch)
 		start = end
 	}
 	return result
+}
+
+// appendGlyphMaskRun appends src onto dst in paint order. A run that starts
+// on a different atlas page records a page change at the join. src's own
+// page changes are shifted by the quad offset.
+func appendGlyphMaskRun(dst, src *GlyphMaskBatch) {
+	if len(src.Quads) == 0 {
+		return
+	}
+	if len(dst.Quads) == 0 {
+		*dst = *src
+		return
+	}
+	base := len(dst.Quads)
+	if src.AtlasPageIndex != glyphMaskRunPage(dst) {
+		dst.pageChanges = append(dst.pageChanges, glyphPageChange{base, src.AtlasPageIndex})
+	}
+	for i := range src.pageChanges {
+		change := src.pageChanges[i]
+		change.quadIndex += base
+		dst.pageChanges = append(dst.pageChanges, change)
+	}
+	dst.Quads = append(dst.Quads, src.Quads...)
+	dst.IsLCD = dst.IsLCD || src.IsLCD
+}
+
+// glyphMaskRunPage is the atlas page of the last quad in b.
+func glyphMaskRunPage(b *GlyphMaskBatch) int {
+	if n := len(b.pageChanges); n > 0 {
+		return b.pageChanges[n-1].page
+	}
+	return b.AtlasPageIndex
 }
 
 // layoutShapedGlyphsForFace is the single-source implementation shared by
@@ -577,6 +594,8 @@ func (e *GlyphMaskEngine) layoutGlyphs(
 ) GlyphMaskBatch {
 	var quads []GlyphMaskQuad
 	var batchIsLCD bool
+	var firstPage, currentPage int
+	var pageChanges []glyphPageChange
 
 	// ADR-054: compute variation hash for cache key differentiation.
 	varHash := text.VariationHash(variations)
@@ -663,6 +682,13 @@ func (e *GlyphMaskEngine) layoutGlyphs(
 			batchIsLCD = true
 		}
 
+		if len(quads) == 0 {
+			firstPage = region.AtlasIndex
+		} else if currentPage != region.AtlasIndex {
+			pageChanges = append(pageChanges, glyphPageChange{len(quads), region.AtlasIndex})
+		}
+		currentPage = region.AtlasIndex
+
 		quads = append(quads, GlyphMaskQuad{
 			X0: qx0, Y0: qy0,
 			X1: qx1, Y1: qy1,
@@ -690,7 +716,8 @@ func (e *GlyphMaskEngine) layoutGlyphs(
 		IsLCD:          batchIsLCD,
 		AtlasWidth:     atlasSize,
 		AtlasHeight:    atlasSize,
-		AtlasPageIndex: 0, // Currently single page support (first page).
+		AtlasPageIndex: firstPage,
+		pageChanges:    pageChanges,
 	}
 }
 

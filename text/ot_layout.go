@@ -17,6 +17,14 @@ package text
 import (
 	"encoding/binary"
 	"sort"
+	"sync/atomic"
+)
+
+// layoutParseCounts records Coverage and ClassDef format 2 parses.
+// Tests use them to check that a second Shape does not parse again.
+var (
+	layoutClassDefFormat2Parses atomic.Uint64
+	layoutCoverageFormat2Parses atomic.Uint64
 )
 
 // otLayoutHeader holds the parsed header of a GSUB or GPOS table.
@@ -186,10 +194,42 @@ func parseFeatureTable(data []byte, tag [4]byte) otFeature {
 
 // otLookup represents a parsed Lookup table header.
 // The subtable data slices are relative to the beginning of each subtable.
+// ready holds Coverage and ClassDef tables parsed once for that subtable.
 type otLookup struct {
 	lookupType uint16
 	lookupFlag uint16
 	subtables  [][]byte // raw subtable data slices
+	ready      []otSubtable
+}
+
+// otSubtable is one GSUB or GPOS subtable with the tables Shape would
+// otherwise re-parse on every string. data is the inner subtable, after
+// an extension wrapper has been resolved.
+type otSubtable struct {
+	lookupType uint16
+	data       []byte
+	cov        otCoverage
+	class1     otClassDef
+	class2     otClassDef
+}
+
+// unwrapOTExtension resolves a GSUB Type 7 or GPOS Type 9 extension subtable.
+// The extension offset is from the start of the extension subtable.
+func unwrapOTExtension(data []byte) (lookupType uint16, inner []byte, ok bool) {
+	if len(data) < 8 {
+		return 0, nil, false
+	}
+	if binary.BigEndian.Uint16(data[0:2]) != 1 {
+		return 0, nil, false
+	}
+	lookupType = binary.BigEndian.Uint16(data[2:4])
+	extOffset := binary.BigEndian.Uint32(data[4:8])
+	// Compare as uint32. int(extOffset) wraps negative on a 32-bit target
+	// when the offset is >= 2^31, and the slice below would then panic.
+	if extOffset >= uint32(len(data)) {
+		return 0, nil, false
+	}
+	return lookupType, data[extOffset:], true
 }
 
 // parseLookupList parses the LookupList and returns raw lookup entries.
@@ -309,6 +349,7 @@ type coverageRange struct {
 }
 
 func parseCoverageFormat2(data []byte) *coverageFormat2 {
+	layoutCoverageFormat2Parses.Add(1)
 	if len(data) < 4 {
 		return nil
 	}
@@ -414,6 +455,7 @@ type classDefRange struct {
 }
 
 func parseClassDefFormat2(data []byte) *classDefFormat2 {
+	layoutClassDefFormat2Parses.Add(1)
 	if len(data) < 4 {
 		return nil
 	}

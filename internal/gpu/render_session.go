@@ -1742,15 +1742,15 @@ func (s *GPURenderSession) buildConvexResources(commands []ConvexDrawCommand, w,
 	}, nil
 }
 
-// buildStencilResourcesBatch builds stencil GPU buffers for all paths,
-// reusing pooled buffer sets where possible. Unused pool entries beyond the
-// current path count are kept alive for future frames.
+// buildStencilResourcesBatch builds stencil GPU buffers for all paths.
+// Pooled buffer sets are rewritten in place. A vertex buffer is replaced only
+// when the new path is larger than its capacity. Unused pool entries beyond
+// the current path count stay alive for a later frame.
 func (s *GPURenderSession) buildStencilResourcesBatch(paths []StencilPathCommand, w, h uint32) ([]*stencilCoverBuffers, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
 
-	// Grow pool if needed.
 	for len(s.stencilBufPool) < len(paths) {
 		s.stencilBufPool = append(s.stencilBufPool, nil)
 	}
@@ -1758,17 +1758,10 @@ func (s *GPURenderSession) buildStencilResourcesBatch(paths []StencilPathCommand
 	result := make([]*stencilCoverBuffers, len(paths))
 	for i := range paths {
 		cmd := &paths[i]
-
-		// Destroy old pooled entry and create fresh buffers.
-		// Stencil paths vary wildly per frame (different vertex counts, colors),
-		// so recreating is simpler than capacity tracking for 6 sub-buffers.
-		if s.stencilBufPool[i] != nil {
-			s.stencilBufPool[i].destroy()
-			s.stencilBufPool[i] = nil
-		}
-		bufs, err := s.stencilRenderer.createRenderBuffers(w, h, cmd.Vertices, cmd.CoverQuad, cmd.Color)
+		bufs, err := s.stencilRenderer.ensureRenderBuffers(
+			s.stencilBufPool[i], w, h, cmd.Vertices, cmd.CoverQuad, cmd.Color,
+		)
 		if err != nil {
-			// Clean up buffers created in this batch.
 			for j := 0; j < i; j++ {
 				if s.stencilBufPool[j] != nil {
 					s.stencilBufPool[j].destroy()
@@ -2496,7 +2489,8 @@ func (s *GPURenderSession) buildGlyphMaskDrawCalls(batches []GlyphMaskBatch, vie
 		D: 0, E: -2.0 / vh, F: 1.0,
 	}
 
-	for i, batch := range batches {
+	for i := range batches {
+		batch := &batches[i]
 		nQuads := len(batch.Quads)
 		if nQuads == 0 {
 			continue
@@ -2506,9 +2500,7 @@ func (s *GPURenderSession) buildGlyphMaskDrawCalls(batches []GlyphMaskBatch, vie
 		finalTransform := ortho.Multiply(batch.Transform)
 
 		if os.Getenv("GOGPU_TEXT_DEBUG") != "" {
-			bi := i
-			b := batch // capture
-			glyphMaskDebugLog(viewportW, viewportH, bi, b)
+			glyphMaskDebugLog(viewportW, viewportH, i, *batch)
 		}
 
 		// Write uniform data for this batch.
@@ -3093,14 +3085,16 @@ func (s *GPURenderSession) sliceGlyphMaskResources(
 	batchStart, batchCount int,
 ) *glyphMaskFrameResources {
 	dcStart := 0
-	for _, b := range allBatches[:batchStart] {
-		if len(b.Quads) > 0 {
+	prefix := allBatches[:batchStart]
+	for i := range prefix {
+		if len(prefix[i].Quads) > 0 {
 			dcStart++
 		}
 	}
 	dcCount := 0
-	for _, b := range allBatches[batchStart : batchStart+batchCount] {
-		if len(b.Quads) > 0 {
+	window := allBatches[batchStart : batchStart+batchCount]
+	for i := range window {
+		if len(window[i].Quads) > 0 {
 			dcCount++
 		}
 	}

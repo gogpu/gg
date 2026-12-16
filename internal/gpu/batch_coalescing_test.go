@@ -212,6 +212,28 @@ func collectTextBatches(rc *GPURenderContext) []TextBatch {
 
 // --- QueueGlyphMask coalescing tests ---
 
+func TestQueueGlyphMask_SplitsAtlasPages(t *testing.T) {
+	rc := &GPURenderContext{}
+	target := makeCoalesceTestTarget()
+	rc.QueueGlyphMask(target, GlyphMaskBatch{
+		Transform:      gg.Identity(),
+		Color:          [4]float32{1, 1, 1, 1},
+		AtlasPageIndex: 0,
+		Quads:          []GlyphMaskQuad{{}, {}},
+		pageChanges:    []glyphPageChange{{quadIndex: 1, page: 3}},
+	})
+	batches := collectGlyphMaskBatches(rc)
+	if len(batches) != 2 {
+		t.Fatalf("draws = %d, want 2", len(batches))
+	}
+	if batches[0].AtlasPageIndex != 0 || len(batches[0].Quads) != 1 {
+		t.Fatalf("first draw page %d quads %d", batches[0].AtlasPageIndex, len(batches[0].Quads))
+	}
+	if batches[1].AtlasPageIndex != 3 || len(batches[1].Quads) != 1 {
+		t.Fatalf("second draw page %d quads %d", batches[1].AtlasPageIndex, len(batches[1].Quads))
+	}
+}
+
 func TestQueueGlyphMask_Coalescing_SameStyle(t *testing.T) {
 	rc := &GPURenderContext{}
 	target := makeCoalesceTestTarget()

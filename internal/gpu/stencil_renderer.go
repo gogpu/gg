@@ -251,8 +251,9 @@ func (sr *StencilRenderer) Size() (uint32, uint32) {
 }
 
 // stencilCoverBuffers holds all GPU buffers and bind groups for a single
-// stencil-then-cover render pass. Created by createRenderBuffers and cleaned
-// up via destroy.
+// stencil-then-cover render pass. Buffers are grow-only: a later path rewrites
+// them when the new data fits. Bind groups are recreated when the uniform
+// layout changes. destroy releases everything.
 type stencilCoverBuffers struct {
 	fanVertBuf       *wgpu.Buffer
 	coverVertBuf     *wgpu.Buffer
@@ -260,6 +261,7 @@ type stencilCoverBuffers struct {
 	coverUniBuf      *wgpu.Buffer
 	stencilBindGroup *wgpu.BindGroup
 	coverBindGroup   *wgpu.BindGroup
+	uniformLayout    *wgpu.BindGroupLayout
 	fanVertexCount   uint32
 }
 
@@ -326,7 +328,7 @@ func (sr *StencilRenderer) RenderPath(target gg.GPURenderTarget, path *gg.Path, 
 		float32(color.R * color.A), float32(color.G * color.A),
 		float32(color.B * color.A), float32(color.A),
 	}
-	bufs, err := sr.createRenderBuffers(w, h, fanVerts, tess.CoverQuad(), premul)
+	bufs, err := sr.ensureRenderBuffers(nil, w, h, fanVerts, tess.CoverQuad(), premul)
 	if err != nil {
 		return err
 	}
@@ -349,62 +351,110 @@ func (sr *StencilRenderer) ensureReady(w, h uint32) error {
 	return nil
 }
 
-// createRenderBuffers creates vertex buffers, uniform buffers, and bind groups
-// for a stencil-then-cover render pass. color is already premultiplied.
-func (sr *StencilRenderer) createRenderBuffers(
+// ensureRenderBuffers creates or reuses buffers for one stencil-then-cover
+// path. color is already premultiplied. A nil existing value allocates a new
+// set. Vertex buffers grow when the new path does not fit; uniform buffers
+// stay and are rewritten. Pass existing back on the next frame.
+func (sr *StencilRenderer) ensureRenderBuffers(
+	existing *stencilCoverBuffers,
 	w, h uint32, fanVerts []float32, coverQuad [12]float32, color [4]float32,
 ) (*stencilCoverBuffers, error) {
-	b := &stencilCoverBuffers{
-		fanVertexCount: uint32(len(fanVerts) / 2), //nolint:gosec // len/2 fits uint32
+	b := existing
+	if b == nil {
+		b = &stencilCoverBuffers{}
 	}
+	b.fanVertexCount = uint32(len(fanVerts) / 2) //nolint:gosec // len/2 fits uint32
+	fresh := existing == nil
 
-	var err error
-
-	// Vertex buffers.
-	b.fanVertBuf, err = sr.createAndUploadVertexBuffer("stencil_fan_verts", float32SliceToBytes(fanVerts))
-	if err != nil {
-		b.destroy()
-		return nil, err
-	}
-	b.coverVertBuf, err = sr.createAndUploadVertexBuffer("stencil_cover_verts", float32SliceToBytes(coverQuad[:]))
-	if err != nil {
-		b.destroy()
+	fail := func(err error) (*stencilCoverBuffers, error) {
+		if fresh {
+			b.destroy()
+		}
 		return nil, err
 	}
 
-	// Uniform buffers + bind groups.
-	b.stencilUniBuf, b.stencilBindGroup, err = sr.createUniformAndBindGroup(
-		"stencil_fill", makeStencilFillUniform(w, h), stencilFillUniformSize,
-	)
-	if err != nil {
-		b.destroy()
-		return nil, err
+	if err := sr.ensureVertexBuffer(&b.fanVertBuf, "stencil_fan_verts", float32SliceToBytes(fanVerts)); err != nil {
+		return fail(err)
 	}
-	b.coverUniBuf, b.coverBindGroup, err = sr.createUniformAndBindGroup(
-		"cover", makeCoverUniform(w, h, color), coverUniformSize,
-	)
-	if err != nil {
-		b.destroy()
-		return nil, err
+	if err := sr.ensureVertexBuffer(&b.coverVertBuf, "stencil_cover_verts", float32SliceToBytes(coverQuad[:])); err != nil {
+		return fail(err)
 	}
-
+	if err := sr.ensureUniform(&b.stencilUniBuf, &b.stencilBindGroup, b, "stencil_fill", makeStencilFillUniform(w, h), stencilFillUniformSize); err != nil {
+		return fail(err)
+	}
+	if err := sr.ensureUniform(&b.coverUniBuf, &b.coverBindGroup, b, "cover", makeCoverUniform(w, h, color), coverUniformSize); err != nil {
+		return fail(err)
+	}
+	b.uniformLayout = sr.uniformLayout
 	return b, nil
 }
 
-// createAndUploadVertexBuffer creates a vertex buffer and uploads data.
-func (sr *StencilRenderer) createAndUploadVertexBuffer(label string, data []byte) (*wgpu.Buffer, error) {
-	buf, err := sr.device.CreateBuffer(&wgpu.BufferDescriptor{
-		Label: label, Size: uint64(len(data)),
-		Usage: gputypes.BufferUsageVertex | gputypes.BufferUsageCopyDst,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("create %s buffer: %w", label, err)
+// ensureVertexBuffer uploads data into slot, allocating or doubling when the
+// current buffer is absent or too small.
+func (sr *StencilRenderer) ensureVertexBuffer(slot **wgpu.Buffer, label string, data []byte) error {
+	need := uint64(len(data))
+	if *slot == nil || (*slot).Size() < need {
+		if *slot != nil {
+			(*slot).Release()
+			*slot = nil
+		}
+		alloc := need * 2
+		if alloc == 0 {
+			alloc = 4
+		}
+		buf, err := sr.device.CreateBuffer(&wgpu.BufferDescriptor{
+			Label: label, Size: alloc,
+			Usage: gputypes.BufferUsageVertex | gputypes.BufferUsageCopyDst,
+		})
+		if err != nil {
+			return fmt.Errorf("create %s buffer: %w", label, err)
+		}
+		*slot = buf
 	}
-	if err := sr.queue.WriteBuffer(buf, 0, data); err != nil {
-		buf.Release()
-		return nil, fmt.Errorf("write %s buffer: %w", label, err)
+	if need == 0 {
+		return nil
 	}
-	return buf, nil
+	if err := sr.queue.WriteBuffer(*slot, 0, data); err != nil {
+		return fmt.Errorf("write %s buffer: %w", label, err)
+	}
+	return nil
+}
+
+// ensureUniform rewrites a fixed-size uniform. The bind group is created once
+// for the current uniform layout and kept while that layout is current.
+func (sr *StencilRenderer) ensureUniform(
+	buf **wgpu.Buffer, bg **wgpu.BindGroup, owner *stencilCoverBuffers,
+	label string, data []byte, size uint64,
+) error {
+	if *buf != nil && owner.uniformLayout != sr.uniformLayout && *bg != nil {
+		(*bg).Release()
+		*bg = nil
+	}
+	if *buf == nil {
+		created, group, err := sr.createUniformAndBindGroup(label, data, size)
+		if err != nil {
+			return err
+		}
+		*buf = created
+		*bg = group
+		return nil
+	}
+	if err := sr.queue.WriteBuffer(*buf, 0, data); err != nil {
+		return fmt.Errorf("write %s uniform: %w", label, err)
+	}
+	if *bg == nil {
+		group, err := sr.device.CreateBindGroup(&wgpu.BindGroupDescriptor{
+			Label: label + "_bind", Layout: sr.uniformLayout,
+			Entries: []wgpu.BindGroupEntry{
+				{Binding: 0, Buffer: *buf, Offset: 0, Size: size},
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("create %s bind group: %w", label, err)
+		}
+		*bg = group
+	}
+	return nil
 }
 
 // createUniformAndBindGroup creates a uniform buffer, uploads data, and creates

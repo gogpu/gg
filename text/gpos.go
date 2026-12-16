@@ -40,7 +40,108 @@ func parseGPOS(data []byte) *gposTable {
 	if int(hdr.lookupListOffset) < len(data) {
 		g.lookups = parseLookupList(data[hdr.lookupListOffset:])
 	}
+	prepareGPOSLookups(g.lookups)
 	return &g
+}
+
+// prepareGPOSLookups parses Coverage and ClassDef for every subtable once.
+func prepareGPOSLookups(lookups []otLookup) {
+	for i := range lookups {
+		lookups[i].ready = prepareGPOSLookup(&lookups[i])
+	}
+}
+
+func prepareGPOSLookup(lu *otLookup) []otSubtable {
+	out := make([]otSubtable, 0, len(lu.subtables))
+	for _, raw := range lu.subtables {
+		kind := lu.lookupType
+		data := raw
+		if kind == 9 {
+			var ok bool
+			kind, data, ok = unwrapOTExtension(raw)
+			if !ok {
+				continue
+			}
+		}
+		st, ok := prepareGPOSSubtable(kind, data)
+		if !ok {
+			continue
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+func prepareGPOSSubtable(kind uint16, data []byte) (otSubtable, bool) {
+	switch kind {
+	case 1:
+		cov, ok := coverageAt(data, 6)
+		if !ok {
+			return otSubtable{}, false
+		}
+		return otSubtable{lookupType: 1, data: data, cov: cov}, true
+	case 2:
+		return preparePairPos(data)
+	default:
+		return otSubtable{}, false
+	}
+}
+
+func preparePairPos(data []byte) (otSubtable, bool) {
+	if len(data) < 2 {
+		return otSubtable{}, false
+	}
+	switch binary.BigEndian.Uint16(data[0:2]) {
+	case 1:
+		if len(data) < 10 {
+			return otSubtable{}, false
+		}
+		pairSetCount := int(binary.BigEndian.Uint16(data[8:10]))
+		if len(data) < 10+pairSetCount*2 {
+			return otSubtable{}, false
+		}
+		cov, ok := coverageAt(data, 10)
+		if !ok {
+			return otSubtable{}, false
+		}
+		return otSubtable{lookupType: 2, data: data, cov: cov}, true
+	case 2:
+		if len(data) < 16 {
+			return otSubtable{}, false
+		}
+		covOff := int(binary.BigEndian.Uint16(data[2:4]))
+		classDef1Off := int(binary.BigEndian.Uint16(data[8:10]))
+		classDef2Off := int(binary.BigEndian.Uint16(data[10:12]))
+		if covOff >= len(data) || classDef1Off >= len(data) || classDef2Off >= len(data) {
+			return otSubtable{}, false
+		}
+		cov := parseCoverage(data[covOff:])
+		class1 := parseClassDef(data[classDef1Off:])
+		class2 := parseClassDef(data[classDef2Off:])
+		if cov == nil || class1 == nil || class2 == nil {
+			return otSubtable{}, false
+		}
+		return otSubtable{lookupType: 2, data: data, cov: cov, class1: class1, class2: class2}, true
+	default:
+		return otSubtable{}, false
+	}
+}
+
+// coverageAt parses the Coverage table whose Offset16 is at data[2:4].
+// minLen is the smallest header that must be present before that offset is used.
+func coverageAt(data []byte, minLen int) (otCoverage, bool) {
+	if len(data) < minLen {
+		return nil, false
+	}
+	covOff := int(binary.BigEndian.Uint16(data[2:4]))
+	if covOff >= len(data) {
+		return nil, false
+	}
+	cov := parseCoverage(data[covOff:])
+	if cov == nil {
+		return nil, false
+	}
+	return cov, true
 }
 
 // gposAdjustment holds the positioning adjustments for a glyph.
@@ -71,46 +172,19 @@ func (g *gposTable) applyGPOS(
 }
 
 // applyLookup applies a single GPOS lookup.
+// Extension positioning (Type 9) is resolved when the lookup is prepared.
 func (g *gposTable) applyLookup(lu *otLookup, glyphs []shapingGlyph, adj []gposAdjustment) {
-	lookupType := lu.lookupType
-
-	// Extension positioning (Type 9) wraps another lookup type.
-	if lookupType == 9 {
-		g.applyExtensionLookup(lu, glyphs, adj)
-		return
-	}
-
-	for _, st := range lu.subtables {
-		g.applySubtable(lookupType, st, glyphs, adj)
+	for i := range lu.ready {
+		applyPreparedPos(&lu.ready[i], glyphs, adj)
 	}
 }
 
-// applyExtensionLookup handles GPOS Lookup Type 9 (Extension Positioning).
-func (g *gposTable) applyExtensionLookup(lu *otLookup, glyphs []shapingGlyph, adj []gposAdjustment) {
-	for _, st := range lu.subtables {
-		if len(st) < 8 {
-			continue
-		}
-		format := binary.BigEndian.Uint16(st[0:2])
-		if format != 1 {
-			continue
-		}
-		extType := binary.BigEndian.Uint16(st[2:4])
-		extOffset := binary.BigEndian.Uint32(st[4:8])
-		if int(extOffset) >= len(st) {
-			continue
-		}
-		g.applySubtable(extType, st[extOffset:], glyphs, adj)
-	}
-}
-
-// applySubtable dispatches to the correct positioning function.
-func (g *gposTable) applySubtable(lookupType uint16, data []byte, glyphs []shapingGlyph, adj []gposAdjustment) {
-	switch lookupType {
+func applyPreparedPos(st *otSubtable, glyphs []shapingGlyph, adj []gposAdjustment) {
+	switch st.lookupType {
 	case 1:
-		applySinglePos(data, glyphs, adj)
+		applySinglePos(st.data, st.cov, glyphs, adj)
 	case 2:
-		applyPairPos(data, glyphs, adj)
+		applyPairPos(st, glyphs, adj)
 	default:
 		// Types 3-8 (cursive, mark-to-base, mark-to-ligature, mark-to-mark,
 		// context, chaining context) not yet implemented.
@@ -120,19 +194,11 @@ func (g *gposTable) applySubtable(lookupType uint16, data []byte, glyphs []shapi
 // --- Lookup Type 1: Single Adjustment ---
 
 // applySinglePos applies single glyph position adjustment.
-func applySinglePos(data []byte, glyphs []shapingGlyph, adj []gposAdjustment) {
-	if len(data) < 6 {
+func applySinglePos(data []byte, cov otCoverage, glyphs []shapingGlyph, adj []gposAdjustment) {
+	if len(data) < 6 || cov == nil {
 		return
 	}
 	format := binary.BigEndian.Uint16(data[0:2])
-	covOffset := int(binary.BigEndian.Uint16(data[2:4]))
-	if covOffset >= len(data) {
-		return
-	}
-	cov := parseCoverage(data[covOffset:])
-	if cov == nil {
-		return
-	}
 	valueFormat := binary.BigEndian.Uint16(data[4:6])
 
 	switch format {
@@ -168,33 +234,28 @@ func applySinglePos(data []byte, glyphs []shapingGlyph, adj []gposAdjustment) {
 // --- Lookup Type 2: Pair Adjustment (Kerning) ---
 
 // applyPairPos applies pair positioning (kerning) to adjacent glyph pairs.
-func applyPairPos(data []byte, glyphs []shapingGlyph, adj []gposAdjustment) {
-	if len(data) < 2 {
+func applyPairPos(st *otSubtable, glyphs []shapingGlyph, adj []gposAdjustment) {
+	data := st.data
+	if len(data) < 2 || st.cov == nil {
 		return
 	}
-	format := binary.BigEndian.Uint16(data[0:2])
-	switch format {
+	switch binary.BigEndian.Uint16(data[0:2]) {
 	case 1:
-		applyPairPosFormat1(data, glyphs, adj)
+		applyPairPosFormat1(data, st.cov, glyphs, adj)
 	case 2:
-		applyPairPosFormat2(data, glyphs, adj)
+		applyPairPosFormat2(data, st, glyphs, adj)
 	}
 }
 
 // applyPairPosFormat1 applies pair adjustment using specific glyph pairs.
-func applyPairPosFormat1(data []byte, glyphs []shapingGlyph, adj []gposAdjustment) {
-	if len(data) < 10 {
+func applyPairPosFormat1(data []byte, cov otCoverage, glyphs []shapingGlyph, adj []gposAdjustment) {
+	if len(data) < 10 || cov == nil {
 		return
 	}
-	covOffset := int(binary.BigEndian.Uint16(data[2:4]))
 	valueFormat1 := binary.BigEndian.Uint16(data[4:6])
 	valueFormat2 := binary.BigEndian.Uint16(data[6:8])
 	pairSetCount := int(binary.BigEndian.Uint16(data[8:10]))
-	if len(data) < 10+pairSetCount*2 || covOffset >= len(data) {
-		return
-	}
-	cov := parseCoverage(data[covOffset:])
-	if cov == nil {
+	if len(data) < 10+pairSetCount*2 {
 		return
 	}
 	vr1Size := valueRecordSize(valueFormat1)
@@ -266,30 +327,17 @@ func searchPairSet(data []byte, count, recordSize int, secondGlyph uint16) int {
 }
 
 // applyPairPosFormat2 applies pair adjustment using glyph class pairs.
-func applyPairPosFormat2(data []byte, glyphs []shapingGlyph, adj []gposAdjustment) {
-	if len(data) < 16 {
+func applyPairPosFormat2(data []byte, st *otSubtable, glyphs []shapingGlyph, adj []gposAdjustment) {
+	if len(data) < 16 || st.cov == nil || st.class1 == nil || st.class2 == nil {
 		return
 	}
-	covOffset := int(binary.BigEndian.Uint16(data[2:4]))
+	cov := st.cov
+	cd1 := st.class1
+	cd2 := st.class2
 	valueFormat1 := binary.BigEndian.Uint16(data[4:6])
 	valueFormat2 := binary.BigEndian.Uint16(data[6:8])
-	classDef1Offset := int(binary.BigEndian.Uint16(data[8:10]))
-	classDef2Offset := int(binary.BigEndian.Uint16(data[10:12]))
 	class1Count := int(binary.BigEndian.Uint16(data[12:14]))
 	class2Count := int(binary.BigEndian.Uint16(data[14:16]))
-
-	if covOffset >= len(data) || classDef1Offset >= len(data) || classDef2Offset >= len(data) {
-		return
-	}
-	cov := parseCoverage(data[covOffset:])
-	if cov == nil {
-		return
-	}
-	cd1 := parseClassDef(data[classDef1Offset:])
-	cd2 := parseClassDef(data[classDef2Offset:])
-	if cd1 == nil || cd2 == nil {
-		return
-	}
 
 	vr1Size := valueRecordSize(valueFormat1)
 	vr2Size := valueRecordSize(valueFormat2)

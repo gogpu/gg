@@ -607,6 +607,11 @@ type GlyphMaskQuad struct {
 	U0, V0, U1, V1 float32
 }
 
+type glyphPageChange struct {
+	quadIndex int
+	page      int
+}
+
 // GlyphMaskBatch represents a batch of glyph mask quads with shared
 // rendering parameters. Multiple batches may use different atlas pages,
 // transforms, or colors.
@@ -634,6 +639,7 @@ type GlyphMaskBatch struct {
 
 	// AtlasPageIndex identifies which atlas page (R8 texture) to use.
 	AtlasPageIndex int
+	pageChanges    []glyphPageChange
 }
 
 // CanMerge reports whether other can be merged into this batch.
