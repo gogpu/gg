@@ -19,9 +19,11 @@
 
 ---
 
-## Current State: v0.52.11
+## Current State: v0.52.12
 
 ✅ **Production-ready** with GPU-accelerated rendering:
+- **Text layout tables prepared once per font** (#581, by @grant-pairti) — GPOS/GSUB Coverage and ClassDef are parsed when the font's layout tables load instead of on every `Shape`, so shaping text on fonts with kerning, ligatures or substitutions stops reallocating those tables (second `Shape("A")` on Noto Serif: 16 → 9 allocations); glyph-mask batches keep their atlas pages, and stencil-then-cover buffers are reused across frames
+- **wgpu v0.35.12** — wgpu v0.35.11 → v0.35.12 (GLES: `CopyTextureToBuffer` writes the copied rows into the GL buffer as well as its CPU shadow, gogpu/wgpu#518; Metal: point-list pipelines draw points at one pixel, gogpu/wgpu#521; both by @samyfodil); goffi v0.6.9 → v0.6.10 and webgpu v0.6.1 → v0.6.2 indirect
 - **wgpu v0.35.11** — wgpu v0.35.9 → v0.35.11 (Metal: the present command buffer is released, fixing the native `MTLCommandBuffer` leak, gogpu/wgpu#519 / #460; software backend: vertex-buffer draws run their fragment shader when the vertex shader writes no `@location` output, and missing vertex components are filled from `(0,0,0,1)`, gogpu/wgpu#517 by @samyfodil); gpucontext v0.32.2 → v0.32.3
 - **Hairline stroke snapping fixed** (#578, by @dmitryzhvinklis; fixes #576) — closed contours keep their edges when snapped and a path starting with `LineTo` gets its implicit origin snapped too
 - **Go 1.27 floor, wgpu v0.35.9** — `go.mod` `go 1.27.0` (the 14 examples and `tools` too); CI reads the floor from `go.mod` (`test-minimum`, `README parity`), GOTOOLCHAIN local everywhere; dependencies wgpu v0.35.9, naga v0.22.9, gputypes v0.9.3, gpucontext v0.32.2
@@ -128,7 +130,11 @@
 
 ## Current Release
 
-### v0.52.11 — Current
+### v0.52.12 — Current
+- [x] **Text layout tables prepared once per font** (#581, by @grant-pairti) — GPOS/GSUB Coverage and ClassDef parsed when the font's layout tables load; glyph-mask batches keep their atlas pages; stencil-then-cover buffers reused across frames
+- [x] **wgpu v0.35.12** — GLES `CopyTextureToBuffer` (#518) and Metal point-list (#521), both by @samyfodil; goffi v0.6.10, webgpu v0.6.2 indirect
+
+### v0.52.11 ✅ Released
 - [x] **wgpu v0.35.11** — wgpu v0.35.9 → v0.35.11 (Metal present command-buffer release, gogpu/wgpu#519 / #460; software backend shader fixes, gogpu/wgpu#517 by @samyfodil); gpucontext v0.32.3
 - [x] **Hairline stroke snapping fixed** (#578, by @dmitryzhvinklis; fixes #576) — closed contours and the implicit origin
 
