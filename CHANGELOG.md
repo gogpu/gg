@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **GPOS and GSUB layout tables are parsed once per font** (#581, by @grant-pairti): `OwnShaper` cached the lookup lists but re-parsed each subtable's Coverage and ClassDef on every `Shape`; they are now prepared when the font's layout tables load, and Extension lookups are unwrapped once. The second `Shape` of `"A"` on Noto Serif drops from 16 to 9 allocations. Stencil-then-cover buffers are also reused across frames instead of recreated per path, growing only when a path no longer fits.
+- **Dependencies:** wgpu v0.35.11 → v0.35.12 (GLES: `CopyTextureToBuffer` writes the copied rows into the GL buffer as well as its CPU shadow, gogpu/wgpu#518; Metal: point-list pipelines draw points at one pixel, gogpu/wgpu#521; both by @samyfodil); goffi v0.6.9 → v0.6.10 and webgpu v0.6.1 → v0.6.2 indirect.
 
 ### Fixed
 
