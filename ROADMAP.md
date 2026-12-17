@@ -19,9 +19,11 @@
 
 ---
 
-## Current State: v0.52.12
+## Current State: v0.52.13
 
 ✅ **Production-ready** with GPU-accelerated rendering:
+- **`ggcanvas.Canvas.Draw` starts the canvas context's GPU frame** (gogpu/wgpu#460) — `Draw` calls `Context.BeginGPUFrame` before the draw callback so the canvas context's `GPURenderSession` releases completed command buffers from the previous frame (the `Canvas.Draw` + `Canvas.Render` Go-heap retention); `GPURenderContext.BeginFrame` also releases the bind groups and depth-clip buffers deferred from shared-encoder frames (ADR-056)
+- **wgpu v0.35.13** — wgpu v0.35.12 → v0.35.13 (Metal: queue order for writes into host-writable textures and fail-closed completion tracking, gogpu/wgpu#522; SPIR-V shader modules on Metal, GLES and DX12, gogpu/wgpu#523; both by @samyfodil); naga v0.22.9 → v0.22.10 (MSL fixes, gogpu/naga#290, gogpu/naga#291 and gogpu/naga#292)
 - **Text layout tables prepared once per font** (#581, by @grant-pairti) — GPOS/GSUB Coverage and ClassDef are parsed when the font's layout tables load instead of on every `Shape`, so shaping text on fonts with kerning, ligatures or substitutions stops reallocating those tables (second `Shape("A")` on Noto Serif: 16 → 9 allocations); glyph-mask batches keep their atlas pages, and stencil-then-cover buffers are reused across frames
 - **wgpu v0.35.12** — wgpu v0.35.11 → v0.35.12 (GLES: `CopyTextureToBuffer` writes the copied rows into the GL buffer as well as its CPU shadow, gogpu/wgpu#518; Metal: point-list pipelines draw points at one pixel, gogpu/wgpu#521; both by @samyfodil); goffi v0.6.9 → v0.6.10 and webgpu v0.6.1 → v0.6.2 indirect
 - **wgpu v0.35.11** — wgpu v0.35.9 → v0.35.11 (Metal: the present command buffer is released, fixing the native `MTLCommandBuffer` leak, gogpu/wgpu#519 / #460; software backend: vertex-buffer draws run their fragment shader when the vertex shader writes no `@location` output, and missing vertex components are filled from `(0,0,0,1)`, gogpu/wgpu#517 by @samyfodil); gpucontext v0.32.2 → v0.32.3
@@ -130,7 +132,11 @@
 
 ## Current Release
 
-### v0.52.12 — Current
+### v0.52.13 — Current
+- [x] **`ggcanvas.Canvas.Draw` starts the canvas context's GPU frame** (gogpu/wgpu#460) — `Draw` calls `Context.BeginGPUFrame`; `GPURenderContext.BeginFrame` releases deferred shared-encoder resources (ADR-056)
+- [x] **wgpu v0.35.13** — Metal host-writable texture write ordering + fail-closed completion (gogpu/wgpu#522); SPIR-V shader modules on Metal, GLES and DX12 (gogpu/wgpu#523), both by @samyfodil; naga v0.22.10 (gogpu/naga#290, gogpu/naga#291 and gogpu/naga#292)
+
+### v0.52.12 ✅ Released
 - [x] **Text layout tables prepared once per font** (#581, by @grant-pairti) — GPOS/GSUB Coverage and ClassDef parsed when the font's layout tables load; glyph-mask batches keep their atlas pages; stencil-then-cover buffers reused across frames
 - [x] **wgpu v0.35.12** — GLES `CopyTextureToBuffer` (#518) and Metal point-list (#521), both by @samyfodil; goffi v0.6.10, webgpu v0.6.2 indirect
 

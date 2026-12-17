@@ -6,10 +6,10 @@ github.com/gogpu/gpucontext v0.32.3 h1:7Rld9YpRxDv6Fr+oRGciELKT9wT3oZobrVXTf8oxc
 github.com/gogpu/gpucontext v0.32.3/go.mod h1:6Fh2HqEouOg1LLaKZPyyZoXS4QM1SV+DpaJNzjjB800=
 github.com/gogpu/gputypes v0.9.3 h1:bCkDm7S7acm7FdceoJi28PYSm5ybkicS2rVq2aBQ51Y=
 github.com/gogpu/gputypes v0.9.3/go.mod h1:/Y5SzXbo1TI9ILkulcS6B28NY/FinpbZQ9Zv1qffShA=
-github.com/gogpu/naga v0.22.9 h1:GPipJMMUwStsHiukLAhv8vEt2yTjO+RQiKvQWHLG0JI=
-github.com/gogpu/naga v0.22.9/go.mod h1:wy0IOnU7gUhtl90qiTKGVwcurS64zSzVdRMo5r9DC1M=
-github.com/gogpu/wgpu v0.35.12 h1:k0aUEzq+NwN4SVOnyXKhZB465Bz/JeWAlIrMxfIMShY=
-github.com/gogpu/wgpu v0.35.12/go.mod h1:hBlL7VOeArDl1UzcCqM+0J0TxHZRVe/H9OrHo2jlxSY=
+github.com/gogpu/naga v0.22.10 h1:0/99rrhEn6ca8BWQy/cfbTYiwWzC1qskTbFW7N5AD5w=
+github.com/gogpu/naga v0.22.10/go.mod h1:ECTINZmFotQbzq0LMyUn7BMFHYGqQqX/HByIh+pwhD0=
+github.com/gogpu/wgpu v0.35.13 h1:GWape4J/kzNYxo1cZmXJNpMViQGtiG2VO/LKt3ez3m8=
+github.com/gogpu/wgpu v0.35.13/go.mod h1:alqTjY8Zt7XwHJl/mUcFuONGfumT304an+YwALxI8b8=
 golang.org/x/image v0.45.0 h1:FMb1nTbH5H9vF55SriQHgFw5GnNL9Jg6L25BwXKzhB0=
 golang.org/x/image v0.45.0/go.mod h1:n62x/7RqlwXDvGsSU4u6IUTUf6KghUZ9Bt7cG/T9Fx4=
 golang.org/x/sys v0.47.0 h1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=
