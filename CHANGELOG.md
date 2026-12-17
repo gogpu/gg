@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`ggcanvas.Canvas.Draw` starts the canvas context's GPU frame** (gogpu/wgpu#460): `Draw` called `BeginAcceleratorFrame`, which reset only the accelerator's default render context; the canvas context's own `GPURenderContext` never ran `BeginFrame`, so its `GPURenderSession` kept every submitted command buffer in `prevCmdBufs` — the Go-heap retention seen in the `Canvas.Draw` + `Canvas.Render` path. `Draw` now calls `Context.BeginGPUFrame` before the draw callback. `GPURenderContext.BeginFrame` also releases the bind groups and depth-clip buffers that shared-encoder frames defer to the frame boundary (ADR-056), closing the same per-frame retention on the gogpu/ui path where `BeginGPUFrame` is called by the application.
+
 ## [0.52.12] - 2026-12-16
 
 ### Changed

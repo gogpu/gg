@@ -410,15 +410,26 @@ func (s *GPURenderSession) BeginFrame() {
 	// ADR-056: release resources deferred from shared-encoder frames.
 	// By frame boundary, gogpu has submitted the shared encoder and VSync
 	// guarantees GPU completion. Safe to release now.
+	s.releaseDeferredFrameResources()
+
+	s.frameRendered = false
+	s.lastView = nil
+}
+
+// releaseDeferredFrameResources releases resources deferred from
+// shared-encoder frames (ADR-056): per-frame bind groups and per-call
+// depth-clip buffers whose release was postponed because the caller's
+// encoder is submitted after the render call returns. Callers must be at a
+// frame boundary where the previous frame's submission has completed
+// (VSync or the equivalent present barrier); releasing mid-frame would
+// destroy resources still referenced by an in-flight command buffer.
+func (s *GPURenderSession) releaseDeferredFrameResources() {
 	s.releasePendingBindGroups()
 	for _, dcr := range s.pendingDepthClipRelease {
 		dcr.Release()
 	}
 	clear(s.pendingDepthClipRelease)
 	s.pendingDepthClipRelease = s.pendingDepthClipRelease[:0]
-
-	s.frameRendered = false
-	s.lastView = nil
 }
 
 // SetFrameState sets the per-context frame tracking state before a render pass.

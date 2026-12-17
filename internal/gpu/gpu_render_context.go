@@ -270,6 +270,10 @@ func (rc *GPURenderContext) ClearClipPath() {
 // the context's render session. Completion is decided by Queue.Poll (HAL
 // completion handlers), never by a blocking wait: submissions still in flight —
 // including any of this frame's flushes — are freed at a later frame boundary.
+// Resources deferred from shared-encoder frames (pending bind groups, per-call
+// depth-clip buffers; ADR-056) are released here too: Context.BeginGPUFrame is
+// the production frame-start hook for gogpu/ui and ggcanvas, and by then the
+// previous frame has been submitted and presented.
 func (rc *GPURenderContext) BeginFrame() {
 	rc.clipRect = nil
 	rc.clipPath = nil
@@ -277,6 +281,7 @@ func (rc *GPURenderContext) BeginFrame() {
 	rc.lastView = nil
 	if rc.session != nil {
 		rc.session.drainCompleted()
+		rc.session.releaseDeferredFrameResources()
 	}
 }
 
