@@ -5,7 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.52.13] - 2026-12-17
+
+### Changed
+
+- **Dependencies:** wgpu v0.35.12 → v0.35.13 (Metal: queue order for writes into host-writable textures and fail-closed completion tracking, gogpu/wgpu#522; SPIR-V shader modules on Metal, GLES and DX12, gogpu/wgpu#523; both by @samyfodil); naga v0.22.9 → v0.22.10 (MSL fixes: entry-point globals, scalar `distance`/`length`, fixed-size array stride, gogpu/naga#290, gogpu/naga#291 and gogpu/naga#292; follows wgpu v0.35.13).
 
 ### Fixed
 
