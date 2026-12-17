@@ -478,3 +478,43 @@ func assertDrainFailureRetained(t *testing.T, s *GPURenderSession, msaaBefore *w
 		t.Fatalf("texture size changed on failed drain: %dx%d", s.textures.width, s.textures.height)
 	}
 }
+
+// TestBeginFrameReleasesDeferredResources proves the ADR-056 release half is
+// wired into the per-context frame boundary. Shared-encoder frames (gogpu/ui,
+// and ggcanvas with a borrowed encoder) cannot release per-frame bind groups or
+// per-call depth-clip buffers when the render call returns — the caller's
+// encoder is submitted afterwards — so they defer them to the next frame
+// boundary. TestBeginFrameDrainsCompleted pins only the command-buffer drain;
+// without this hook the deferred slices grew by one frame's entries per frame
+// on every shared-encoder path, because GPURenderContext.BeginFrame called
+// drainCompleted alone.
+func TestBeginFrameReleasesDeferredResources(t *testing.T) {
+	device, queue, cleanup := createNoopDevice(t)
+	defer cleanup()
+	s := NewGPURenderSession(device, queue, 1)
+	defer s.Destroy()
+
+	dcr := &DepthClipResources{
+		owned:    true,
+		vertBuf:  createNoopBuffer(t, device, 256, gputypes.BufferUsageVertex, false),
+		coverBuf: createNoopBuffer(t, device, 256, gputypes.BufferUsageVertex, false),
+	}
+	// A zero-value BindGroup has no HAL impl and Release is a documented no-op;
+	// it still occupies the deferred slice so the clearing is observable.
+	bg := &wgpu.BindGroup{}
+	s.pendingBindGroupRelease = append(s.pendingBindGroupRelease, bg)
+	s.pendingDepthClipRelease = append(s.pendingDepthClipRelease, dcr)
+
+	rc := &GPURenderContext{session: s}
+	rc.BeginFrame()
+
+	if len(s.pendingBindGroupRelease) != 0 {
+		t.Fatalf("pendingBindGroupRelease retained %d entries after BeginFrame", len(s.pendingBindGroupRelease))
+	}
+	if len(s.pendingDepthClipRelease) != 0 {
+		t.Fatalf("pendingDepthClipRelease retained %d entries after BeginFrame", len(s.pendingDepthClipRelease))
+	}
+	if dcr.vertBuf != nil || dcr.coverBuf != nil {
+		t.Fatalf("owned depth-clip buffers not released at the frame boundary: vert=%v cover=%v", dcr.vertBuf, dcr.coverBuf)
+	}
+}

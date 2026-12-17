@@ -531,6 +531,13 @@ func (c *Canvas) MarkDirtyRegion(r image.Rectangle) {
 // CPU fallback flushes (bitmap text, gradient fill) preserve previously drawn
 // content. See RENDER-DIRECT-003.
 //
+// The canvas context's per-context GPU frame is also started before fn via
+// Context.BeginGPUFrame, which drains completed command buffers and releases
+// resources deferred from shared-encoder frames at the frame boundary
+// (P1-CANVAS-007; without it the context's GPURenderSession retained every
+// submitted command buffer). Render does not call it: resetting the frame
+// there would wipe mid-frame CPU-fallback content (RENDER-DIRECT-003).
+//
 // Per-frame state (matrix, path, clip, mask) is automatically reset via
 // Push/Pop wrapper (Skia SkAutoCanvasRestore pattern, ADR-032). Configuration
 // state (font, paint color, textMode) persists across frames.
@@ -559,6 +566,7 @@ func (c *Canvas) Draw(fn func(*gg.Context)) error {
 	c.lifecycleMu.Unlock()
 
 	gg.BeginAcceleratorFrame()
+	c.ctx.BeginGPUFrame()
 	c.applyPlatformTextSettings()
 	c.ctx.Push()
 	c.ctx.Identity()
