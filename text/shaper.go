@@ -58,10 +58,10 @@ func Shape(text string, face Face) []ShapedGlyph {
 	}
 
 	shaper := GetShaper()
-	if face.Source() == nil {
-		if runsFace, ok := face.(interface{ FontRuns(string) []FontRun }); ok {
-			return flattenShapedRuns(shapeFontRuns(text, runsFace.FontRuns(text), shaper))
-		}
+	// A filtered face can expose its underlying source while still
+	// restricting which runes may be shaped.
+	if runsFace, ok := face.(interface{ FontRuns(string) []FontRun }); ok {
+		return flattenShapedRuns(shapeFontRuns(text, runsFace.FontRuns(text), shaper))
 	}
 
 	return annotateShapedGlyphs(shaper.Shape(text, face), face)
@@ -74,10 +74,8 @@ func ShapeRuns(text string, face Face) []ShapedRun {
 	if text == "" || face == nil {
 		return nil
 	}
-	if face.Source() == nil {
-		if runsFace, ok := face.(interface{ FontRuns(string) []FontRun }); ok {
-			return shapeFontRuns(text, runsFace.FontRuns(text), GetShaper())
-		}
+	if runsFace, ok := face.(interface{ FontRuns(string) []FontRun }); ok {
+		return shapeFontRuns(text, runsFace.FontRuns(text), GetShaper())
 	}
 	glyphs := annotateShapedGlyphs(GetShaper().Shape(text, face), face)
 	if len(glyphs) == 0 {
