@@ -19,9 +19,12 @@
 
 ---
 
-## Current State: v0.52.13
+## Current State: v0.52.14
 
 ✅ **Production-ready** with GPU-accelerated rendering:
+- **SparseStrips winding no longer double-counts edges left of a tile** (P2-RAST-016) — the tile fine and strip renderers drop the rolling winding delta that `CalculateBackdrop` already carries: under `FillRuleEvenOdd` a circle's rightmost tile lost its inside pixels and grew a ~2px sliver at the tangent column, under NonZero the tangent column outside the shape stayed filled, and rectangle right-edge tiles were off the same way
+- **wgpu v0.35.14** — wgpu v0.35.13 → v0.35.14 (naga v0.22.11: WGSL `f64` and the `lf` suffix now require `enable wgpu_f64;`, Rust naga parity; webgpu v0.6.3; `golang.org/x/sys` v0.47.0 → v0.51.0 via MVS; goffi v0.6.10, gpucontext v0.32.3 and gputypes v0.9.3 unchanged)
+- **Stray Linux demo binary untracked** — `examples/gogpu_integration/integration-demo-linux` (11.5 MB ELF) is no longer tracked and `integration-demo-*` binaries in that example are ignored
 - **`ggcanvas.Canvas.Draw` starts the canvas context's GPU frame** (gogpu/wgpu#460) — `Draw` calls `Context.BeginGPUFrame` before the draw callback so the canvas context's `GPURenderSession` releases completed command buffers from the previous frame (the `Canvas.Draw` + `Canvas.Render` Go-heap retention); `GPURenderContext.BeginFrame` also releases the bind groups and depth-clip buffers deferred from shared-encoder frames (ADR-056)
 - **wgpu v0.35.13** — wgpu v0.35.12 → v0.35.13 (Metal: queue order for writes into host-writable textures and fail-closed completion tracking, gogpu/wgpu#522; SPIR-V shader modules on Metal, GLES and DX12, gogpu/wgpu#523; both by @samyfodil); naga v0.22.9 → v0.22.10 (MSL fixes, gogpu/naga#290, gogpu/naga#291 and gogpu/naga#292)
 - **Text layout tables prepared once per font** (#581, by @grant-pairti) — GPOS/GSUB Coverage and ClassDef are parsed when the font's layout tables load instead of on every `Shape`, so shaping text on fonts with kerning, ligatures or substitutions stops reallocating those tables (second `Shape("A")` on Noto Serif: 16 → 9 allocations); glyph-mask batches keep their atlas pages, and stencil-then-cover buffers are reused across frames
@@ -55,7 +58,7 @@
 - **Aliased text** (ADR-034) — TextModeAliased on GPU (Tier 6 NoAAFiller) AND CPU (per-glyph binary rasterization), Skia kAlias parity
 - **Per-glyph text rendering** (ADR-039) — fractional glyph advances (Skia linearMetrics), hinted outlines + fractional positioning
 - **Stroke inner join** (ADR-038) — tiny-skia parity, no teeth on thick strokes
-- **SparseStripsFiller winding** — Vello backdrop.wgsl prefix-sum, windingDelta propagation
+- **SparseStripsFiller winding** — Vello backdrop.wgsl prefix-sum backdrop; winding from the backdrop alone (P2-RAST-016)
 - **SDF thin stroke fallback** (ADR-040) — lineWidth < 2.0 → geometric expansion
 - **NaN safety** (ADR-035) — depth guards on all 12 recursive flatten functions
 - **CJK text rendering** (ADR-027) — script-aware hinting, exact-size rasterization, dual MSDF atlas 64/128px
@@ -132,7 +135,13 @@
 
 ## Current Release
 
-### v0.52.13 — Current
+### v0.52.14 — Current
+- [x] **SparseStrips winding no longer double-counts edges left of a tile** (P2-RAST-016) — EvenOdd parity holes and slivers at a circle's rightmost column, the NonZero tangent column outside the shape, and rectangle right-edge tiles fixed in both the fine and strip renderers
+- [x] **wgpu v0.35.14** — naga v0.22.11 (`f64`/`lf` require `enable wgpu_f64;`), webgpu v0.6.3, `golang.org/x/sys` v0.51.0 via MVS; goffi v0.6.10, gpucontext v0.32.3 and gputypes v0.9.3 unchanged
+- [x] **Stray Linux demo binary removed from tracking** — `examples/gogpu_integration/integration-demo-linux` (11.5 MB) untracked, `integration-demo-*` ignored
+- [x] **`examples/gogpu_integration` README requirements corrected** — the Go 1.27 line and a pointer to `go.mod` instead of stale minimums
+
+### v0.52.13 ✅ Released
 - [x] **`ggcanvas.Canvas.Draw` starts the canvas context's GPU frame** (gogpu/wgpu#460) — `Draw` calls `Context.BeginGPUFrame`; `GPURenderContext.BeginFrame` releases deferred shared-encoder resources (ADR-056)
 - [x] **wgpu v0.35.13** — Metal host-writable texture write ordering + fail-closed completion (gogpu/wgpu#522); SPIR-V shader modules on Metal, GLES and DX12 (gogpu/wgpu#523), both by @samyfodil; naga v0.22.10 (gogpu/naga#290, gogpu/naga#291 and gogpu/naga#292)
 
