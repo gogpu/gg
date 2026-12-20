@@ -64,8 +64,6 @@ func (fr *FineRasterizer) FillRule() scene.FillStyle {
 // tiles of filled shapes (e.g., the middle of a wide rectangle).
 //
 // Reference: Vello backdrop.wgsl prefix sum + fine.wgsl backdrop fill.
-//
-//nolint:gocognit // Complexity inherent to tile iteration + backdrop-only emission
 func (fr *FineRasterizer) Rasterize(
 	coarse *CoarseRasterizer,
 	segments *SegmentList,
@@ -98,11 +96,6 @@ func (fr *FineRasterizer) Rasterize(
 	var currentX, currentY uint16 = 0xFFFF, 0xFFFF
 	var tileWinding [TileSize][TileSize]float32
 	var accumulatedWinding [TileSize]float32
-	// windingDelta tracks net integer winding from processed segments on the
-	// current row. When jumping to a non-adjacent tile on the same row, we
-	// propagate this delta into accumulatedWinding so that sub-pixel area
-	// contributions are not lost. Matches Rust Vello strip.rs:259-263.
-	var windingDelta int32
 
 	for i, entry := range entries {
 		// Check if we're at a new tile location
@@ -112,42 +105,21 @@ func (fr *FineRasterizer) Rasterize(
 				fr.finalizeTile(currentX, currentY, &tileWinding, &accumulatedWinding)
 			}
 
-			// Detect row change vs same-row tile gap
-			if currentY != 0xFFFF && entry.Y != currentY {
-				// New row — reset winding delta
-				windingDelta = 0
-			}
-
-			// Start new tile
+			// Start new tile. The backdrop already carries the integer winding
+			// of every segment to the left of this tile (CalculateBackdrop), so
+			// no rolling delta is added on top: Vello's strip.rs resets
+			// accumulated_winding to winding_delta only because it has no
+			// backdrop array; adding it here double-counted the left-side edges
+			// of every tile after the first (P2-RAST-016).
 			currentX, currentY = entry.X, entry.Y
 			visited[tileKey32(currentX, currentY)] = true
 			fr.initTileWinding(&tileWinding, &accumulatedWinding, currentX, currentY)
-
-			// When jumping to a non-adjacent tile on the same row,
-			// propagate windingDelta into accumulatedWinding.
-			// Rust Vello strip.rs:263: accumulated_winding = f32x4::splat(s, winding_delta as f32)
-			// The backdrop provides coarse integer winding; windingDelta adds the
-			// net contribution from segments processed in previous tiles on this row.
-			if windingDelta != 0 {
-				wdF := float32(windingDelta)
-				for y := 0; y < TileSize; y++ {
-					accumulatedWinding[y] += wdF
-					for x := 0; x < TileSize; x++ {
-						tileWinding[y][x] += wdF
-					}
-				}
-			}
 		}
 
 		// Process segment contribution to this tile
 		if int(entry.LineIdx) < len(lines) {
 			line := lines[entry.LineIdx]
 			fr.processSegment(line, currentX, currentY, &tileWinding, &accumulatedWinding)
-
-			// Update winding delta from segments that contribute winding at this tile
-			if entry.Winding {
-				windingDelta += int32(line.Winding)
-			}
 		}
 
 		// Check if next entry is at different location (or this is last)
@@ -835,24 +807,12 @@ func (sr *StripRenderer) RenderTiles(
 				sr.startStrip(entry.X, entry.Y, false)
 			}
 
-			// Initialize new tile
+			// Initialize new tile. backdrop already holds the integer winding
+			// from every segment to the left (CalculateBackdrop); windingDelta
+			// only decides whether the gap before this strip is filled — adding
+			// it to the winding again double-counted those edges (P2-RAST-016).
 			currentX, currentY = entry.X, entry.Y
 			sr.initTileWindingForStrip(&tileWinding, &accumulatedWinding, backdrop, currentX, currentY, int(coarse.TileColumns()))
-
-			// When jumping to a non-adjacent tile on the same row, propagate
-			// windingDelta into accumulatedWinding so that sub-pixel area
-			// contributions from prior tiles are not lost.
-			// Matches Rust Vello strip.rs:259-263:
-			//   accumulated_winding = f32x4::splat(s, winding_delta as f32)
-			if !prevLocation && windingDelta != 0 {
-				wdF := float32(windingDelta)
-				for y := 0; y < TileSize; y++ {
-					accumulatedWinding[y] += wdF
-					for x := 0; x < TileSize; x++ {
-						tileWinding[y][x] += wdF
-					}
-				}
-			}
 
 			prevTile = entry
 		}
