@@ -7,6 +7,8 @@ Renders animated 2D graphics with [gg](https://github.com/gogpu/gg) inside a
 Uses **event-driven rendering** with `AnimationToken` — 0% CPU when paused,
 VSync rendering while animating. Press **Space** to pause/resume.
 
+**Requirements:** Go 1.27 or newer
+
 ## Architecture
 
 ```
@@ -41,8 +43,5 @@ Press **Space** to pause (0% CPU idle) and resume (VSync ~60fps).
 
 ## Requirements
 
-| Dependency | Minimum version |
-|------------|-----------------|
-| Go | 1.25+ |
-| gogpu | v0.26.0+ |
-| gg | v0.39.0+ |
+This example builds against the gg, gogpu and gpucontext versions pinned in
+[`go.mod`](go.mod).
