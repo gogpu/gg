@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Deferred bind-group release clears its backing array** (P3-GPU-054): `GPURenderSession.releasePendingBindGroups` released each deferred `*wgpu.BindGroup` and then resliced `pendingBindGroupRelease` to zero without clearing the backing array, so the released pointers stayed reachable behind the length (bounded by the largest frame's entry count). It now clears before reslicing, like `prevCmdBufs` and `pendingDepthClipRelease`. The same pass clears the stencil buffer pool backing array on teardown and skips nil pool slots left by a failed `buildStencilResourcesBatch`, which previously made `Destroy` panic on a nil `*stencilCoverBuffers`.
+
 ## [0.52.14] - 2026-12-20
 
 ### Changed
