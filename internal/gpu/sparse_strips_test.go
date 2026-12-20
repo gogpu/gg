@@ -1117,6 +1117,28 @@ func TestWindingPropagationBetweenTiles(t *testing.T) {
 			}
 		}
 	}
+
+	// Right-edge tile (column 9): pixels 36..38 lie inside the rectangle,
+	// pixel 39 lies beyond its right edge at x=39. A doubled winding delta
+	// filled that outside column (P2-RAST-016).
+	for tileRow := int32(0); tileRow < 2; tileRow++ {
+		tile := grid.Get(9, tileRow)
+		if tile == nil {
+			t.Fatalf("Right-edge tile(9,%d) is nil", tileRow)
+		}
+		for py := 0; py < TileSize; py++ {
+			for px := 0; px < TileSize-1; px++ {
+				if alpha := tile.GetCoverage(px, py); alpha < 250 {
+					t.Errorf("Right-edge tile(9,%d) pixel (%d,%d): alpha=%d, want >=250",
+						tileRow, 9*TileSize+px, int(tileRow)*TileSize+py, alpha)
+				}
+			}
+			if alpha := tile.GetCoverage(TileSize-1, py); alpha != 0 {
+				t.Errorf("Outside right edge (x=%d,y=%d): alpha=%d, want 0",
+					9*TileSize+TileSize-1, int(tileRow)*TileSize+py, alpha)
+			}
+		}
+	}
 }
 
 // TestWindingPropagation_FineRasterizer verifies backdrop propagation
@@ -1173,6 +1195,27 @@ func TestWindingPropagation_FineRasterizer(t *testing.T) {
 			}
 		}
 	}
+
+	// Right-edge tile (column 9): pixels 36..38 are inside, pixel 39 is
+	// beyond the right edge at x=39 (P2-RAST-016).
+	for tileRow := int32(0); tileRow < 2; tileRow++ {
+		tile := grid.Get(9, tileRow)
+		if tile == nil {
+			t.Fatalf("FineRasterizer: right-edge tile(9,%d) is nil", tileRow)
+		}
+		for py := 0; py < TileSize; py++ {
+			for px := 0; px < TileSize-1; px++ {
+				if alpha := tile.GetCoverage(px, py); alpha < 250 {
+					t.Errorf("FineRasterizer: right-edge tile(9,%d) pixel (%d,%d): alpha=%d, want >=250",
+						tileRow, 9*TileSize+px, int(tileRow)*TileSize+py, alpha)
+				}
+			}
+			if alpha := tile.GetCoverage(TileSize-1, py); alpha != 0 {
+				t.Errorf("FineRasterizer: outside right edge (x=%d,y=%d): alpha=%d, want 0",
+					9*TileSize+TileSize-1, int(tileRow)*TileSize+py, alpha)
+			}
+		}
+	}
 }
 
 // TestWindingPropagation_EvenOddFillRule verifies winding propagation
@@ -1221,6 +1264,29 @@ func TestWindingPropagation_EvenOddFillRule(t *testing.T) {
 							pixelX, pixelY, tileCol, tileRow, alpha)
 					}
 				}
+			}
+		}
+	}
+
+	// Right-edge tile (column 5, x=20..23): pixels 20..22 are inside the
+	// rectangle, pixel 23 is beyond its right edge at x=23. With the doubled
+	// winding delta the inside read -2 (EvenOdd parity hole) and the outside
+	// column read -1 (filled sliver) — P2-RAST-016.
+	for tileRow := int32(0); tileRow < 2; tileRow++ {
+		tile := grid.Get(5, tileRow)
+		if tile == nil {
+			t.Fatalf("EvenOdd: right-edge tile(5,%d) is nil", tileRow)
+		}
+		for py := 0; py < TileSize; py++ {
+			for px := 0; px < TileSize-1; px++ {
+				if alpha := tile.GetCoverage(px, py); alpha < 250 {
+					t.Errorf("EvenOdd: right-edge tile(5,%d) pixel (%d,%d): alpha=%d, want >=250",
+						tileRow, 5*TileSize+px, int(tileRow)*TileSize+py, alpha)
+				}
+			}
+			if alpha := tile.GetCoverage(TileSize-1, py); alpha != 0 {
+				t.Errorf("EvenOdd: outside right edge (x=%d,y=%d): alpha=%d, want 0",
+					5*TileSize+TileSize-1, int(tileRow)*TileSize+py, alpha)
 			}
 		}
 	}

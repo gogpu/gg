@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Stray Linux demo binary removed from the repository:** `examples/gogpu_integration/integration-demo-linux` (11.5 MB ELF, committed by accident in #227, referenced nowhere) is no longer tracked, and `examples/gogpu_integration/integration-demo-*` is ignored so cross-built demo binaries stay out of git. New clones are ~11.5 MB smaller.
 
+### Fixed
+
+- **SparseStrips no longer double-counts the winding of edges to the left of a tile** (P2-RAST-016): `FineRasterizer` and `StripRenderer` added a rolling winding delta on top of the per-tile backdrop, which already carries the integer winding of every segment to the left. Every tile after the first on a row was off by the left-side edges: under `FillRuleEvenOdd` a circle's rightmost tile lost its inside pixels and grew a ~2px sliver at the tangent column, and under NonZero the tangent column outside the shape stayed filled; right-edge tiles of rectangles were affected the same way. The winding now comes from the backdrop alone. `TileComputeFiller` was already correct.
+
 ## [0.52.13] - 2026-12-17
 
 ### Changed
