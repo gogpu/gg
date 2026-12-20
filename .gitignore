@@ -5,6 +5,8 @@
 *.so
 *.dylib
 /ggdemo
+# Cross-built demo binaries of the integration example (one was committed by accident, P3-DOCS-005)
+/examples/gogpu_integration/integration-demo-*
 
 # Test binary
 *.test
