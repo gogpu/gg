@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- **Stray Linux demo binary removed from the repository:** `examples/gogpu_integration/integration-demo-linux` (11.5 MB ELF, committed by accident in #227, referenced nowhere) is no longer tracked, and `examples/gogpu_integration/integration-demo-*` is ignored so cross-built demo binaries stay out of git. New clones are ~11.5 MB smaller.
+- **Stray Linux demo binary removed from the repository:** `examples/gogpu_integration/integration-demo-linux` (11.5 MB ELF, committed by accident in #227, referenced nowhere) is no longer tracked, and `examples/gogpu_integration/integration-demo-*` is ignored so cross-built demo binaries stay out of git. New checkouts are ~11.5 MB smaller; the blob stays in the repository history.
 
 ### Fixed
 
