@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+
+- **Stray Linux demo binary removed from the repository:** `examples/gogpu_integration/integration-demo-linux` (11.5 MB ELF, committed by accident in #227, referenced nowhere) is no longer tracked, and `examples/gogpu_integration/integration-demo-*` is ignored so cross-built demo binaries stay out of git. New clones are ~11.5 MB smaller.
+
 ## [0.52.13] - 2026-12-17
 
 ### Changed
