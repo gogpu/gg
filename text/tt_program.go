@@ -138,7 +138,7 @@ func (d *ttDecoder) done() bool {
 
 // nextByte reads a single byte from the instruction stream.
 func (d *ttDecoder) nextByte() (byte, bool) {
-	if d.pc >= len(d.bytecode) {
+	if d.pc < 0 || d.pc >= len(d.bytecode) {
 		return 0, false
 	}
 	b := d.bytecode[d.pc]

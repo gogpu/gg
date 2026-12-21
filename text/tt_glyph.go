@@ -948,6 +948,11 @@ func parseLocaOffsets(data []byte, numGlyphs int, isLong bool) ([]glyfOffset, er
 //
 // Reference: https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx
 func parseHmtx(data []byte, numHMtx, numGlyphs int) ([]uint16, []int16, error) {
+	if numHMtx > numGlyphs {
+		// hhea.numberOfHMetrics cannot exceed maxp.numGlyphs; the LSB array is
+		// sized by numGlyphs, so a larger metric count would index past it.
+		return nil, nil, errors.New("hmtx numberOfHMetrics exceeds numGlyphs")
+	}
 	longSize := numHMtx * 4
 	if len(data) < longSize {
 		return nil, nil, errors.New("hmtx table too short for long metrics")

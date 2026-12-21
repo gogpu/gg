@@ -214,7 +214,11 @@ func applySinglePos(data []byte, cov otCoverage, glyphs []shapingGlyph, adj []gp
 			}
 		}
 	case 2:
-		// Format 2: array of ValueRecords, one per covered glyph.
+		// Format 2: array of ValueRecords, one per covered glyph. The value
+		// count at data[6:8] needs at least 8 bytes in the subtable.
+		if len(data) < 8 {
+			return
+		}
 		vrSize := valueRecordSize(valueFormat)
 		valCount := int(binary.BigEndian.Uint16(data[6:8]))
 		for i := range glyphs {
