@@ -1,6 +1,7 @@
 package scene
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gogpu/gg"
@@ -282,8 +283,9 @@ func TestScene_DrawGlyphs_NilFace(t *testing.T) {
 	}
 }
 
-// TagText encodes GlyphCount as uint16. A short source string with more than
-// 65535 supplied glyphs must be rejected, not silently truncated.
+// TagText encodes TextLen and GlyphCount as uint16. A short source string with
+// more than 65535 supplied glyphs, or a source over 65535 bytes, must be
+// rejected, not silently truncated.
 func TestScene_DrawGlyphs_GlyphCountOverflow(t *testing.T) {
 	source, err := text.NewFontSource(goregular.TTF)
 	if err != nil {
@@ -310,6 +312,15 @@ func TestScene_DrawGlyphs_GlyphCountOverflow(t *testing.T) {
 	s2 := NewScene()
 	if err := s2.DrawGlyphs("A", glyphs[:65535], face, 0, 0, brush); err != nil {
 		t.Fatalf("DrawGlyphs with 65535 glyphs should be accepted: %v", err)
+	}
+
+	// TagText stores TextLen as uint16 as well: an oversized source is rejected too.
+	s3 := NewScene()
+	if err := s3.DrawGlyphs(strings.Repeat("A", 65536), glyphs[:1], face, 0, 0, brush); err == nil {
+		t.Fatal("DrawGlyphs with a 65536-byte source should return an error, not truncate TextLen")
+	}
+	if !s3.IsEmpty() {
+		t.Error("scene should remain empty after a rejected oversized source")
 	}
 }
 
