@@ -75,7 +75,11 @@
 
 ---
 
-## Roadmap to v1.0.0 (November 2027 — Go's 18th anniversary)
+## Roadmap to v1.0.0
+
+> **No hard deadline.** v1.0.0 ships when it is ready — readiness and the bar decide, not the
+> calendar. The API freeze will be announced in the READMEs before the 1.0.0 tag, leaving a
+> review window while the shapes can still change; until then releases stay in the v0.x line.
 
 ### v0.49.x — Font Stack Foundation (Q2-Q3 2026) ✅ COMPLETE
 - [x] **Enterprise auto-hinter** — skrifa golden parity, 17/19 diff=0, 6 scripts
@@ -89,32 +93,26 @@
 - [x] **Integration** — ownParsedFont + OwnShaper as defaults, sfnt/go-text decoupled
 - [x] **Performance benchmarks** — 27 benchmarks, own parser 7-46x faster than sfnt
 
-### v0.51.0 — Gradients & Clipping (Q3-Q4 2026)
-- [ ] **Linear & radial gradients** — BrushLinearGradient/BrushRadialGradient, GPU SDF gradient shader
-- [ ] **GPU-CLIP-003d** — stencil-based arbitrary path clip for text + complex shapes
-- [ ] **Thread safety** (#365) — atomic global caches, Context.closed CAS, sync.Once for gpuCtx
-- [ ] **Performance** (#365) — scissor groups ownership transfer (~5-10% CPU), path conversion scratch buffers
+### v0.51–v0.52 — Released (Q3–Q4 2026) ✅
 
-### v0.52.0 — API Quality (Q4 2026)
-- [ ] **Type alias cleanup** (#365) — replace 7 public aliases with real types (breaking)
-- [ ] **Error hierarchy** — GPUError, FontError, RenderError with sentinel values
-- [ ] **wgpu#218 migration** — gputypes direct imports (13 files, 86 lines)
-- [ ] **Deprecated Paint fields** — removal or v2.0 commitment (Pattern, LineWidth, LineCap, LineJoin)
-- [ ] **Test coverage for GPU core** — gpu_render_context.go (0 tests → 50+), render_session.go expansion
+The v0.51 and v0.52 lines shipped through v0.52.14. What landed in each release is in
+[CHANGELOG.md](CHANGELOG.md) and the Released Versions table below; the remaining
+thread-safety, performance and API-quality items from the earlier checklist are tracked in the
+issue tracker (#365).
 
-### v0.53.0+ — Advanced Features (Q4 2026 – Q1 2027)
-- [ ] **Conic gradients** — sweep/angular gradient (CSS conic-gradient parity)
-- [ ] **Mesh gradients** — Coons patch (Inkscape/SVG2 pattern)
-- [ ] **Path boolean operations** — union, intersect, difference, XOR (Skia PathOps)
-- [ ] **GPU blur/shadow** — Gaussian blur compute shader, drop shadows (Skia SkMaskFilter)
-- [ ] **Backdrop filters** — blur, color matrix behind layers (CSS backdrop-filter, Flutter BackdropFilter)
-- [ ] **Color filter layers** — hue/saturation/brightness per-layer (Skia SkColorFilter)
+### Next — advanced features (no dates)
 
-### v0.54.0 — Platform Expansion (Q1–Q2 2027)
-- [ ] **WebAssembly** — browser rendering via wgpu Browser backend (js,wasm build tag)
-- [ ] **Android/iOS** — mobile GPU rendering via wgpu Metal/Vulkan
-- [ ] **SVG 2.0 compliance** — full SVG rendering (JSVG-level feature parity)
-- [ ] **PDF export improvements** — gradients, clipping, transparency in PDF output
+Candidates for future releases, each tracked in the issue tracker rather than promised on a date:
+- **Conic gradients** — sweep/angular gradient (CSS conic-gradient parity)
+- **Mesh gradients** — Coons patch (Inkscape/SVG2 pattern)
+- **Path boolean operations** — union, intersect, difference, XOR (Skia PathOps)
+- **GPU blur/shadow** — Gaussian blur compute shader, drop shadows (Skia SkMaskFilter)
+- **Backdrop filters** — blur, color matrix behind layers (CSS backdrop-filter, Flutter BackdropFilter)
+- **Color filter layers** — hue/saturation/brightness per-layer (Skia SkColorFilter)
+- **WebAssembly** — browser rendering via wgpu Browser backend (js,wasm build tag)
+- **Android/iOS** — mobile GPU rendering via wgpu Metal/Vulkan
+- **SVG 2.0 compliance** — full SVG rendering (JSVG-level feature parity)
+- **PDF export improvements** — gradients, clipping, transparency in PDF output
 
 ### Pre-1.0.0 — API Freeze Blockers
 - [ ] **API-001** — GPU handle API shape: generics `Handle[Tag]` vs plain structs
@@ -124,7 +122,7 @@
 - [ ] **Performance baseline** — published benchmarks with regression tracking
 - [ ] **90%+ test coverage** on core API (context.go, path.go, software.go)
 
-### v1.0.0 — Production Release (November 2027)
+### v1.0.0 — Production Release (when ready)
 - [ ] API stability guarantee — no breaking changes without major version bump
 - [ ] Semantic versioning commitment with deprecation policy
 - [ ] Enterprise deployment guide with configuration reference
@@ -336,7 +334,7 @@
 - [x] Smart multi-engine rasterizer, CoverageFiller, RasterizerMode
 - [x] Text API redesign, CPU text transform, Recording System
 
-### v1.0.0 — Production Release (see roadmap above)
+### v1.0.0 — Production Release (when ready — see the roadmap above)
 
 ---
 
