@@ -80,7 +80,9 @@ func parseKern(data []byte) *kernTable {
 		isMinimum := coverage&0x02 != 0
 
 		subtableEnd := offset + subtableLength
-		if subtableEnd > len(data) {
+		if subtableLength < 6 || subtableEnd > len(data) {
+			// A subtable shorter than its own 6-byte header is malformed: the
+			// format-0 body slice would start past its end.
 			break
 		}
 

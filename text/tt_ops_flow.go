@@ -112,7 +112,18 @@ func (e *ttEngine) doJump(test bool) error {
 				return err
 			}
 		}
-		e.program.decoder.pc += int(jumpOffset)
+		// Validate the target against the current program: a negative pc would
+		// index the bytecode out of range in the decoder. FreeType rejects
+		// IP < 0 (ttinterp.c Ins_JMPR); a forward jump past the end ends the
+		// program.
+		target := int64(e.program.decoder.pc) + int64(jumpOffset)
+		if target < 0 {
+			return ttErrInvalidJump
+		}
+		if end := int64(len(e.program.decoder.bytecode)); target > end {
+			target = end
+		}
+		e.program.decoder.pc = int(target)
 	}
 	return nil
 }

@@ -450,6 +450,11 @@ func (e *CBDTExtractor) parseIndexSubtable(offset int, ist *indexSubtable) error
 
 	headerEnd := offset + 8
 	numGlyphs := int(ist.lastGlyphIndex) - int(ist.firstGlyphIndex) + 1
+	if numGlyphs <= 0 {
+		// lastGlyphIndex < firstGlyphIndex: the glyph range is inverted, so the
+		// offset-array length (numGlyphs+1) would be zero or negative.
+		return ErrInvalidCBLCData
+	}
 
 	switch ist.indexFormat {
 	case indexFormat1:
@@ -688,7 +693,8 @@ func (e *CBDTExtractor) calculateGlyphLocation(glyphID uint16, ist *indexSubtabl
 func (e *CBDTExtractor) extractImageData(glyphID uint16, offset, size uint32, imageFormat uint16, sharedMetrics *bigGlyphMetrics, strike *bitmapStrike) (*BitmapGlyph, error) {
 	data := e.cbdtData
 
-	if int(offset+size) > len(data) {
+	// Check in uint64: offset+size in uint32 can wrap and pass a signed check.
+	if uint64(offset)+uint64(size) > uint64(len(data)) {
 		return nil, ErrInvalidCBDTData
 	}
 
