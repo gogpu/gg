@@ -5,6 +5,7 @@ import (
 
 	"github.com/gogpu/gg"
 	"github.com/gogpu/gg/text"
+	"golang.org/x/image/font/gofont/goregular"
 )
 
 // --- Tag tests ---
@@ -278,6 +279,37 @@ func TestScene_DrawGlyphs_NilFace(t *testing.T) {
 	err := s.DrawGlyphs("A", glyphs, nil, 0, 0, SolidBrush(gg.Black))
 	if err == nil {
 		t.Error("DrawGlyphs with nil face should return error")
+	}
+}
+
+// TagText encodes GlyphCount as uint16. A short source string with more than
+// 65535 supplied glyphs must be rejected, not silently truncated.
+func TestScene_DrawGlyphs_GlyphCountOverflow(t *testing.T) {
+	source, err := text.NewFontSource(goregular.TTF)
+	if err != nil {
+		t.Fatalf("NewFontSource: %v", err)
+	}
+	t.Cleanup(func() { _ = source.Close() })
+	face := source.Face(18)
+
+	glyphs := make([]text.ShapedGlyph, 65536)
+	for i := range glyphs {
+		glyphs[i] = text.ShapedGlyph{GID: 1}
+	}
+	brush := SolidBrush(gg.Black)
+
+	s := NewScene()
+	if err := s.DrawGlyphs("A", glyphs, face, 0, 0, brush); err == nil {
+		t.Fatal("DrawGlyphs with 65536 glyphs should return an error, not truncate GlyphCount")
+	}
+	if !s.IsEmpty() {
+		t.Error("scene should remain empty after a rejected oversized glyph run")
+	}
+
+	// The uint16 limit itself is still accepted.
+	s2 := NewScene()
+	if err := s2.DrawGlyphs("A", glyphs[:65535], face, 0, 0, brush); err != nil {
+		t.Fatalf("DrawGlyphs with 65535 glyphs should be accepted: %v", err)
 	}
 }
 

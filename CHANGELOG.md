@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Scene `DrawGlyphs` rejects runs above the uint16 glyph limit** (P2-SCENE-007): `encodeTextRun` checked the source string against the uint16 `TextLen` limit but converted `len(glyphs)` to `uint16` unchecked, so a short source with more than 65,535 supplied glyphs silently truncated `GlyphRunData.GlyphCount`. Both length checks now run at the top of `encodeTextRun`, before the font is registered or anything is encoded, and an oversized glyph slice returns a `text.FontError`.
 - **Deferred bind-group release clears its backing array** (P3-GPU-054): `GPURenderSession.releasePendingBindGroups` released each deferred `*wgpu.BindGroup` and then resliced `pendingBindGroupRelease` to zero without clearing the backing array, so the released pointers stayed reachable behind the length (bounded by the largest frame's entry count). It now clears before reslicing, like `prevCmdBufs` and `pendingDepthClipRelease`. The same pass clears the stencil buffer pool backing array on teardown and skips nil pool slots left by a failed `buildStencilResourcesBatch`, which previously made `Destroy` panic on a nil `*stencilCoverBuffers`.
 
 ## [0.52.14] - 2026-12-20
