@@ -540,6 +540,14 @@ func (s *Scene) encodeTextRun(str string, glyphs []text.ShapedGlyph, face text.F
 	if source == nil {
 		return &text.FontError{Reason: "face has no font source"}
 	}
+	// TagText stores TextLen and GlyphCount as uint16: reject oversized input
+	// before registering anything or encoding a truncated count.
+	if len(str) > 65535 {
+		return &text.FontError{Reason: "text string exceeds 65535 bytes (TagText TextLen is uint16)"}
+	}
+	if len(glyphs) > 65535 {
+		return &text.FontError{Reason: "glyph count exceeds 65535 (TagText GlyphCount is uint16)"}
+	}
 
 	fontID := s.RegisterFont(source)
 	enc := s.currentEncoding()
@@ -564,17 +572,13 @@ func (s *Scene) encodeTextRun(str string, glyphs []text.ShapedGlyph, face text.F
 		}
 	}
 
-	if len(str) > 65535 {
-		return &text.FontError{Reason: "text string exceeds 65535 bytes (TagText TextLen is uint16)"}
-	}
-
 	// Detect CJK from first rune (ADR-027).
 	flags := TextFlagHinting
 	if r, _ := utf8.DecodeRuneInString(str); r != utf8.RuneError && text.IsCJKRune(r) {
 		flags |= TextFlagCJK
 	}
 
-	//nolint:gosec // slice lengths bounded by uint16 check above
+	//nolint:gosec // G115: len(glyphs) and len(str) are checked against 65535 at the top of encodeTextRun
 	run := GlyphRunData{
 		FontSourceID: fontID,
 		FontSize:     float32(face.Size()),
