@@ -413,20 +413,17 @@ func unhintedGlyphAdvance(face Face, runeStr string) float64 {
 }
 
 // Measure returns the dimensions of text.
-// Width is the horizontal advance, height is the font's line height.
+// Width is the sum of horizontal advances from the active shaper.
+// Height is the font's line height.
 func Measure(text string, face Face) (width, height float64) {
 	if text == "" || face == nil {
 		return 0, 0
 	}
 
-	// Get advance width
-	width = face.Advance(text)
-
-	// Get line height from metrics
-	metrics := face.Metrics()
-	height = metrics.LineHeight()
-
-	return width, height
+	for _, glyph := range Shape(text, face) {
+		width += glyph.XAdvance
+	}
+	return width, face.Metrics().LineHeight()
 }
 
 // DrawOptions provides advanced options for text drawing.

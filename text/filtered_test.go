@@ -341,3 +341,40 @@ func TestFilteredFaceFontRunsBoundariesAndSplits(t *testing.T) {
 		t.Fatalf("script classification = (%v, %v), want (false, true)", runs[0].IsCJK, runs[1].IsCJK)
 	}
 }
+
+func TestFilteredFaceShapingWithSource(t *testing.T) {
+	face := builtinTestFace(t)
+	latin := NewFilteredFace(face, RangeBasicLatin)
+	ab, _ := Measure("AB", face)
+	a, _ := Measure("A", face)
+	b, _ := Measure("B", face)
+	for _, tc := range []struct {
+		input    string
+		width    float64
+		clusters []int
+	}{
+		{"ABЖ", ab, []int{0, 1}},
+		{"ЖAB", ab, []int{1, 2}},
+		{"AЖB", a + b, []int{0, 2}},
+		{"Ж", 0, nil},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			if got, _ := Measure(tc.input, latin); got != tc.width {
+				t.Errorf("Measure(%q) = %v, want %v", tc.input, got, tc.width)
+			}
+			check := func(glyphs []ShapedGlyph) {
+				t.Helper()
+				if len(glyphs) != len(tc.clusters) {
+					t.Fatalf("got %d glyphs, want %d", len(glyphs), len(tc.clusters))
+				}
+				for i, g := range glyphs {
+					if g.Cluster != tc.clusters[i] {
+						t.Errorf("glyph %d cluster = %d, want %d", i, g.Cluster, tc.clusters[i])
+					}
+				}
+			}
+			check(Shape(tc.input, latin))
+			check(flattenShapedRuns(ShapeRuns(tc.input, latin)))
+		})
+	}
+}
