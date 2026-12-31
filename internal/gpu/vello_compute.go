@@ -547,6 +547,17 @@ func stageBindGroupLayoutEntries(stage VelloComputeStage) []gputypes.BindGroupLa
 	}
 }
 
+// The coarse stage binds nine storage buffers in addition to its uniform.
+// Check the granted device limit, not the adapter maximum: WebGPU devices
+// can expose only eight even on hardware that supports more.
+func checkVelloLimits(limits gputypes.Limits) error {
+	const required = 9
+	if n := limits.MaxStorageBuffersPerShaderStage; n < required {
+		return fmt.Errorf("vello compute: coarse stage requires %d storage buffers per shader stage, device supports %d", required, n)
+	}
+	return nil
+}
+
 // Init compiles all WGSL shaders and creates compute pipelines.
 // Must be called before Dispatch. It is safe to call Init multiple times;
 // subsequent calls are no-ops if already initialized.
@@ -558,6 +569,12 @@ func (d *VelloComputeDispatcher) Init() error {
 
 	if d.initialized {
 		return nil
+	}
+
+	// Browser validation can report errors asynchronously, too late for
+	// the caller to fall back if we already marked the dispatcher ready.
+	if err := checkVelloLimits(d.device.Limits()); err != nil {
+		return err
 	}
 
 	for i := VelloComputeStage(0); i < VelloStageCount; i++ {
