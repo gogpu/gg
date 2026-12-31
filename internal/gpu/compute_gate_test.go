@@ -11,6 +11,31 @@ import (
 	"github.com/gogpu/wgpu"
 )
 
+// Derive the threshold from the layouts so a change in the binding counts
+// cannot silently leave the device gate out of sync.
+func TestVelloStorageBufferLimit(t *testing.T) {
+	var peak uint32
+	for stage := VelloComputeStage(0); stage < VelloStageCount; stage++ {
+		var count uint32
+		for _, entry := range stageBindGroupLayoutEntries(stage) {
+			if entry.Buffer == nil {
+				continue
+			}
+			switch entry.Buffer.Type {
+			case gputypes.BufferBindingTypeStorage, gputypes.BufferBindingTypeReadOnlyStorage:
+				count++
+			}
+		}
+		peak = max(peak, count)
+	}
+	for _, n := range []uint32{0, peak - 1, peak, peak + 1} {
+		err := checkVelloLimits(gputypes.Limits{MaxStorageBuffersPerShaderStage: n})
+		if (err == nil) != (n >= peak) {
+			t.Errorf("storage buffers per stage: device=%d, pipeline needs=%d, err=%v", n, peak, err)
+		}
+	}
+}
+
 // capsProvider is a DeviceProvider over a test device that reports the given downlevel capabilities, so the compute
 // gate can be driven without a GLES 3.0 or WebGL2 adapter.
 type capsProvider struct {
