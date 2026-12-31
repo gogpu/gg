@@ -137,14 +137,14 @@ fn main(
     let seg_within_line = counts & 0xffffu;
 
     // Recompute DDA parameters (identical to path_count).
-    let p0 = vec2<f32>(line.p0x, line.p0y);
-    let p1 = vec2<f32>(line.p1x, line.p1y);
-    let is_down = p1.y >= p0.y;
-    var xy0 = p0;
-    var xy1 = p1;
+    let line_start = vec2<f32>(line.p0x, line.p0y);
+    let line_end = vec2<f32>(line.p1x, line.p1y);
+    let is_down = line_end.y >= line_start.y;
+    var xy0 = line_start;
+    var xy1 = line_end;
     if !is_down {
-        xy0 = p1;
-        xy1 = p0;
+        xy0 = line_end;
+        xy1 = line_start;
     }
     let s0 = xy0 * TILE_SCALE;
     let s1 = xy1 * TILE_SCALE;
