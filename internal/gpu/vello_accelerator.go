@@ -1032,7 +1032,7 @@ func (a *VelloAccelerator) logPipelineDiagnostics(bufs *VelloComputeBuffers, con
 	}
 
 	// Check Segments: sample first few for non-zero data.
-	segSampleSize := uint64(200) * 5 * 4 // first 200 segments * 5 f32
+	segSampleSize := min(bufs.Segments.Size(), 200*5*4) // up to 200 segments of 5 f32
 	segBytes, segErr := a.readbackBuffer(bufs.Segments, segSampleSize)
 	if segErr != nil {
 		slogger().Warn("vello-diag: cannot read Segments", "error", segErr)

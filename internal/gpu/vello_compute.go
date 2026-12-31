@@ -860,18 +860,18 @@ func (d *VelloComputeDispatcher) AllocateBuffers(
 
 	specs := []bufSpec{
 		{&bufs.Config, "vello_config", sz.config, uniformCPU, false},
-		{&bufs.Scene, "vello_scene", sz.scene, storageCPU, false},
+		{&bufs.Scene, "vello_scene", sz.scene, storageCPU | gputypes.BufferUsageCopySrc, false},
 		{&bufs.Reduced, "vello_reduced", sz.reduced, storageGPU, false},
 		{&bufs.TagMonoids, "vello_tag_monoids", sz.tagMonoids, storageGPU, false},
 		{&bufs.DrawReduced, "vello_draw_reduced", sz.drawReduced, storageGPU, false},
-		{&bufs.DrawMonoids, "vello_draw_monoids", sz.drawMonoids, storageGPU, false},
+		{&bufs.DrawMonoids, "vello_draw_monoids", sz.drawMonoids, storageGPU | gputypes.BufferUsageCopySrc, false},
 		{&bufs.Info, "vello_info", sz.info, storageGPU, false},
 		{&bufs.Lines, "vello_lines", sz.lines, storageCPU | gputypes.BufferUsageCopySrc, false},
 		{&bufs.Paths, "vello_paths", sz.paths, storageCPU | gputypes.BufferUsageCopySrc, false},
-		{&bufs.Tiles, "vello_tiles", sz.tiles, storageZero | gputypes.BufferUsageCopySrc, true},              // atomicAdd in path_count
-		{&bufs.SegCounts, "vello_seg_counts", sz.segCounts, storageGPU, false},                               // written by path_count
-		{&bufs.Segments, "vello_segments", sz.segments, storageGPU, false},                                   // written by coarse
-		{&bufs.PTCL, "vello_ptcl", sz.ptcl, storageZero, true},                                               // CMD_END=0 sentinel
+		{&bufs.Tiles, "vello_tiles", sz.tiles, storageZero | gputypes.BufferUsageCopySrc, true}, // atomicAdd in path_count
+		{&bufs.SegCounts, "vello_seg_counts", sz.segCounts, storageGPU, false},                  // written by path_count
+		{&bufs.Segments, "vello_segments", sz.segments, storageGPU | gputypes.BufferUsageCopySrc, false},
+		{&bufs.PTCL, "vello_ptcl", sz.ptcl, storageZero | gputypes.BufferUsageCopySrc, true},                 // CMD_END=0 sentinel
 		{&bufs.BumpAlloc, "vello_bump_alloc", sz.bumpAlloc, storageZero | gputypes.BufferUsageCopySrc, true}, // atomicAdd in path_count
 		{&bufs.TilePTCLOffsets, "vello_tile_ptcl_offsets", sz.tilePTCLOffsets, storageZero, true},            // coarse write positions
 		{&bufs.PathStyles, "vello_path_styles", sz.pathStyles, storageCPU, false},
