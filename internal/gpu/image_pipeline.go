@@ -29,7 +29,7 @@ const imageVertexStride = 16
 //
 //	transform (mat4x4<f32>) = 64 bytes
 //	opacity   (f32)         =  4 bytes
-//	_pad      (vec3<f32>)   = 12 bytes
+//	_pad0..2  (3 × f32)     = 12 bytes
 //
 // Total = 80 bytes.
 const imageUniformSize = 80

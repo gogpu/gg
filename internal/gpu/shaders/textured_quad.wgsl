@@ -18,7 +18,10 @@
 struct ImageUniforms {
     transform: mat4x4<f32>,  // ortho projection matrix
     opacity: f32,            // opacity multiplier (0.0 to 1.0)
-    _pad: vec3<f32>,
+    // Keep the uniform at 80 bytes. A vec3 would align to byte 80, not 68.
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 }
 
 struct VertexInput {
